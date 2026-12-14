@@ -46,8 +46,6 @@ export default function Attend() {
           showError("alreadyCheckedIn", "preview");
         else if (data.action === "sign_out" && data.signed_out_at)
           showError("alreadySignedOut", "preview");
-        else if (data.action === "sign_out" && token && !data.signed_in_at)
-          showError("noCheckIn", "preview");
         else setStatus(token ? "confirm" : "unauthenticated");
       })
       .catch((error) => {
@@ -89,11 +87,16 @@ export default function Attend() {
       })
       .catch((error) => {
         const responseStatus = error.response?.status;
+        // Expired login: the client interceptor has already dropped the
+        // token, so send them to sign in — /signin returns them here.
+        if (responseStatus === 401) {
+          setStatus("unauthenticated");
+          return;
+        }
         let kind = "network";
         if (responseStatus === 404) kind = "invalidCode";
         else if (responseStatus === 410) kind = "ended";
         else if (responseStatus === 425) kind = "notStarted";
-        else if (responseStatus === 400) kind = "noCheckIn";
         showError(kind, "submit");
       });
   }
@@ -114,7 +117,13 @@ export default function Attend() {
         <AttendanceSpinner caption="Checking your code…" />
       </AttendanceShell>
     );
-  if (status === "unauthenticated")
+  // The preview decided "confirm" from the token it saw at load, but an
+  // expired token is dropped moments later (AuthContext's getMe 401s while
+  // the public preview still succeeds). Without a token these steps can
+  // only fail, so show sign-in instead of a blank "Signed in as".
+  const lostSession =
+    !token && ["confirm", "guestQuestion", "guestCapture"].includes(status);
+  if (status === "unauthenticated" || lostSession)
     return (
       <SignInScreen
         preview={preview}

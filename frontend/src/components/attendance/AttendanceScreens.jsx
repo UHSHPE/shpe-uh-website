@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import CheckInSuccess from "../CheckInSuccess";
 import shpeMark from "../../assets/logos/shpeMark.png";
 import { formatEventTime } from "../../utils/events";
@@ -22,7 +23,8 @@ function EventSummaryCard({ event }) {
       <p
         style={{ margin: 0, fontSize: "15px", color: "rgba(255,255,255,.85)" }}
       >
-        🕒 {formatEventTime(event.start_time, event.end_time)}
+        <span aria-hidden="true">🕒</span>{" "}
+        {formatEventTime(event.start_time, event.end_time)}
       </p>
       {event.location && (
         <p
@@ -32,7 +34,7 @@ function EventSummaryCard({ event }) {
             color: "rgba(255,255,255,.85)",
           }}
         >
-          📍 {event.location}
+          <span aria-hidden="true">📍</span> {event.location}
         </p>
       )}
     </div>
@@ -115,6 +117,32 @@ export function SignInScreen({ preview, onSignIn }) {
         </Reveal>
         <Reveal delay={0.16} style={{ width: "100%", maxWidth: "320px" }}>
           <PrimaryCta onClick={onSignIn}>Sign in</PrimaryCta>
+        </Reveal>
+        {/* Sign-up can't hand the member back here (email verification
+            often opens in a different browser), so say so up front. */}
+        <Reveal delay={0.24} style={{ maxWidth: "320px" }}>
+          <p
+            style={{
+              margin: 0,
+              fontSize: "15px",
+              lineHeight: 1.5,
+              color: "rgba(255,255,255,.8)",
+            }}
+          >
+            New to SHPE UH?{" "}
+            <Link
+              to="/signup"
+              style={{
+                color: "#fff",
+                fontWeight: 700,
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+              }}
+            >
+              Create an account
+            </Link>
+            , then scan this code again to get your points.
+          </p>
         </Reveal>
       </div>
     </AttendanceShell>
@@ -236,8 +264,13 @@ export function GuestCaptureScreen({
         >
           Optional — you can skip this and still get credit.
         </p>
+        <label htmlFor="guest-name" className="sr-only">
+          New member's name
+        </label>
         <input
+          id="guest-name"
           className="attendInput"
+          autoComplete="off"
           value={guestName}
           onChange={(event) => onNameChange(event.target.value)}
           placeholder="New member's name"
@@ -256,12 +289,16 @@ export function GuestCaptureScreen({
           type="button"
           onClick={onSkip}
           style={{
+            alignSelf: "center",
+            minHeight: "44px",
+            minWidth: "88px",
             background: "none",
             border: "none",
             color: "rgba(255,255,255,.75)",
             fontSize: "14px",
             fontWeight: 600,
-            padding: "8px",
+            padding: "8px 20px",
+            fontFamily: "inherit",
             cursor: "pointer",
           }}
         >
