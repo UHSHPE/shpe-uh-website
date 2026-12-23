@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import CheckInSuccess from "../CheckInSuccess";
 import shpeMark from "../../assets/logos/shpeMark.png";
@@ -41,24 +42,50 @@ function EventSummaryCard({ event }) {
   );
 }
 
-const dotStyle = (filled) => ({
-  width: "6px",
-  height: "6px",
-  borderRadius: "999px",
-  background: filled ? "#fff" : "rgba(255,255,255,.3)",
-});
-const pillChoiceStyle = (primary) => ({
+const pillChoiceStyle = (selected) => ({
   flex: 1,
   height: "52px",
   borderRadius: "999px",
-  border: primary ? "none" : "1.5px solid rgba(255,255,255,.35)",
-  background: primary ? "#fff" : "transparent",
-  color: primary ? "var(--shpe-navy)" : "#fff",
+  border: `1.5px solid ${selected ? "#fff" : "rgba(255,255,255,.35)"}`,
+  background: selected ? "#fff" : "transparent",
+  color: selected ? "var(--shpe-navy)" : "#fff",
   fontSize: "16px",
   fontWeight: 700,
   fontFamily: "inherit",
   cursor: "pointer",
 });
+
+/** Starts with neither button selected: answers can't be changed after check-in. */
+function YesNoQuestion({ question, value, onChange }) {
+  return (
+    <fieldset style={{ margin: 0, padding: 0, border: "none", minWidth: 0 }}>
+      <legend
+        style={{
+          padding: 0,
+          marginBottom: "12px",
+          fontSize: "18px",
+          fontWeight: 700,
+          lineHeight: 1.3,
+        }}
+      >
+        {question}
+      </legend>
+      <div style={{ display: "flex", gap: "12px" }}>
+        {[true, false].map((choice) => (
+          <button
+            key={String(choice)}
+            type="button"
+            aria-pressed={value === choice}
+            onClick={() => onChange(choice)}
+            style={pillChoiceStyle(value === choice)}
+          >
+            {choice ? "Yes" : "No"}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 export function SignInScreen({ preview, onSignIn }) {
   return (
@@ -149,11 +176,37 @@ export function SignInScreen({ preview, onSignIn }) {
   );
 }
 
+/** Confirm a scan. A GM sign-in also asks the shirt and new-member questions. */
 export function ConfirmAttendanceScreen({ preview, user, onConfirm }) {
+  const [woreShirt, setWoreShirt] = useState(null);
+  const [broughtNewMember, setBroughtNewMember] = useState(null);
+  const [newMemberName, setNewMemberName] = useState("");
   const isSignOut = preview.action === "sign_out";
+  // The server sets asks_shirt only for a GM sign-in, where both questions apply.
+  const isGmSignIn = preview.asks_shirt;
+  const name = newMemberName.trim();
+  const ready =
+    !isGmSignIn ||
+    (woreShirt !== null &&
+      (broughtNewMember === false || (broughtNewMember && name !== "")));
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    onConfirm(
+      isGmSignIn
+        ? {
+            woreShirt,
+            broughtNewMember,
+            newMemberName: broughtNewMember ? name : null,
+          }
+        : {},
+    );
+  }
+
   return (
     <AttendanceShell>
-      <div
+      <form
+        onSubmit={handleSubmit}
         style={{
           flex: 1,
           display: "flex",
@@ -166,145 +219,88 @@ export function ConfirmAttendanceScreen({ preview, user, onConfirm }) {
         <Reveal>
           <EventSummaryCard event={preview} />
         </Reveal>
-        <Reveal delay={0.08}>
-          <p
-            style={{
-              margin: 0,
-              fontSize: "15px",
-              color: "rgba(255,255,255,.75)",
-            }}
+        {user && (
+          <Reveal delay={0.08}>
+            <p
+              style={{
+                margin: 0,
+                fontSize: "15px",
+                color: "rgba(255,255,255,.75)",
+              }}
+            >
+              Signed in as{" "}
+              <strong style={{ color: "#fff" }}>
+                {user.first_name} {user.last_name}
+              </strong>
+            </p>
+          </Reveal>
+        )}
+        {isGmSignIn && (
+          <Reveal
+            delay={0.11}
+            style={{ display: "flex", flexDirection: "column", gap: "22px" }}
           >
-            Signed in as{" "}
-            <strong style={{ color: "#fff" }}>
-              {user?.first_name} {user?.last_name}
-            </strong>
-          </p>
-        </Reveal>
+            <YesNoQuestion
+              question="Are you wearing your SHPE shirt?"
+              value={woreShirt}
+              onChange={setWoreShirt}
+            />
+            <YesNoQuestion
+              question="Did you bring a new member?"
+              value={broughtNewMember}
+              onChange={setBroughtNewMember}
+            />
+            {broughtNewMember && (
+              <div>
+                <label
+                  htmlFor="new-member-name"
+                  style={{
+                    display: "block",
+                    marginBottom: "8px",
+                    fontSize: "15px",
+                    fontWeight: 600,
+                  }}
+                >
+                  New member's name (required)
+                </label>
+                <input
+                  id="new-member-name"
+                  className="attendInput"
+                  autoComplete="off"
+                  autoFocus
+                  required
+                  value={newMemberName}
+                  onChange={(event) => setNewMemberName(event.target.value)}
+                />
+              </div>
+            )}
+          </Reveal>
+        )}
         <Reveal delay={0.14}>
-          <PrimaryCta onClick={onConfirm}>
+          {!ready && (
+            <p
+              id="check-in-hint"
+              style={{
+                margin: "0 0 10px",
+                textAlign: "center",
+                fontSize: "15px",
+                color: "rgba(255,255,255,.85)",
+              }}
+            >
+              {woreShirt === null || broughtNewMember === null
+                ? "Answer both questions to check in."
+                : "Enter the new member's name to check in."}
+            </p>
+          )}
+          <PrimaryCta
+            type="submit"
+            disabled={!ready}
+            aria-describedby={ready ? undefined : "check-in-hint"}
+          >
             {isSignOut ? "Confirm sign-out" : "Confirm check-in"}
           </PrimaryCta>
         </Reveal>
-      </div>
-    </AttendanceShell>
-  );
-}
-
-export function GuestQuestionScreen({ onYes, onNo }) {
-  return (
-    <AttendanceShell>
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "center",
-          gap: "24px",
-          paddingTop: "26px",
-        }}
-      >
-        <div style={{ display: "flex", gap: "6px" }}>
-          <span style={dotStyle(true)} />
-          <span style={dotStyle(false)} />
-        </div>
-        <Reveal>
-          <h2
-            style={{
-              margin: 0,
-              fontSize: "26px",
-              fontWeight: 700,
-              lineHeight: 1.25,
-            }}
-          >
-            Did you bring a new member?
-          </h2>
-        </Reveal>
-        <Reveal delay={0.08} style={{ display: "flex", gap: "12px" }}>
-          <button type="button" onClick={onYes} style={pillChoiceStyle(true)}>
-            Yes
-          </button>
-          <button type="button" onClick={onNo} style={pillChoiceStyle(false)}>
-            No
-          </button>
-        </Reveal>
-      </div>
-    </AttendanceShell>
-  );
-}
-
-export function GuestCaptureScreen({
-  guestName,
-  onNameChange,
-  onContinue,
-  onSkip,
-}) {
-  return (
-    <AttendanceShell>
-      <div
-        style={{
-          display: "flex",
-          gap: "6px",
-          paddingTop: "26px",
-          marginBottom: "24px",
-        }}
-      >
-        <span style={dotStyle(true)} />
-        <span style={dotStyle(true)} />
-      </div>
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        <h2 style={{ margin: "0 0 6px", fontSize: "24px", fontWeight: 700 }}>
-          Who did you bring?
-        </h2>
-        <p
-          style={{
-            margin: "0 0 18px",
-            fontSize: "15px",
-            color: "rgba(255,255,255,.75)",
-          }}
-        >
-          Optional — you can skip this and still get credit.
-        </p>
-        <label htmlFor="guest-name" className="sr-only">
-          New member's name
-        </label>
-        <input
-          id="guest-name"
-          className="attendInput"
-          autoComplete="off"
-          value={guestName}
-          onChange={(event) => onNameChange(event.target.value)}
-          placeholder="New member's name"
-        />
-      </div>
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: "10px",
-          paddingTop: "18px",
-        }}
-      >
-        <PrimaryCta onClick={onContinue}>Continue</PrimaryCta>
-        <button
-          type="button"
-          onClick={onSkip}
-          style={{
-            alignSelf: "center",
-            minHeight: "44px",
-            minWidth: "88px",
-            background: "none",
-            border: "none",
-            color: "rgba(255,255,255,.75)",
-            fontSize: "14px",
-            fontWeight: 600,
-            padding: "8px 20px",
-            fontFamily: "inherit",
-            cursor: "pointer",
-          }}
-        >
-          Skip
-        </button>
-      </div>
+      </form>
     </AttendanceShell>
   );
 }

@@ -106,6 +106,9 @@ async def confirm_password_reset(req: PasswordResetConfirm, session: SessionDepe
 
     member.hashed_password = get_password_hash(req.new_password)
     member.password_changed_at = utcnow()
+    # The reset link proved who they are, so a login lockout no longer applies.
+    member.failed_login_count = 0
+    member.locked_until = None
     db_token.used_at = utcnow()
     session.add(member)
     session.add(db_token)

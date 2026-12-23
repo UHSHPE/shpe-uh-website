@@ -72,7 +72,9 @@ limiter = Limiter(key_func=client_ip)
 # breached-password check, and the 10-attempt login lockout in auth_routes.
 #
 # Read at import because slowapi evaluates the decorator argument once.
-LOGIN_LIMIT = os.getenv("RATE_LIMIT_LOGIN", "60/minute")
+# Login is sized for a full GM (~200 members) signing in within one minute, plus
+# retries for typos. Each attempt costs an Argon2 hash, so don't remove the cap.
+LOGIN_LIMIT = os.getenv("RATE_LIMIT_LOGIN", "300/minute")
 SIGNUP_LIMIT = os.getenv("RATE_LIMIT_SIGNUP", "60/hour")
 ORDER_LIMIT = os.getenv("RATE_LIMIT_ORDER", "60/minute")
 PASSWORD_RESET_LIMIT = os.getenv("RATE_LIMIT_PASSWORD_RESET", "20/hour")

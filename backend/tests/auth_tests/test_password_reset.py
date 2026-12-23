@@ -10,6 +10,7 @@ from models.user.multi_selections.user_prof_dev import UserProfDev
 from models.user.multi_selections.user_race_ethnicity import UserRaceEthnicity
 from models.user.user_enums import Industry, ProfDev, RaceEthnicity
 from models.user.pw_reset_token import PasswordResetToken
+from routes.auth_routes import LOCKOUT_MINUTES, LOCKOUT_THRESHOLD
 from security.hashing import get_password_hash, verify_password
 from services.pw_reset_services import generate_reset_token
 from services.rate_limit import LOGIN_LIMIT, limit_count
@@ -133,6 +134,21 @@ def test_confirm_valid_token_resets_password(unauth_client, session, sent_emails
     assert user.password_changed_at is not None
     assert verify_password(NEW_PASSWORD, user.hashed_password)
     assert not verify_password(OLD_PASSWORD, user.hashed_password)
+
+
+def test_confirm_unlocks_a_locked_account(unauth_client, session):
+    user = make_user(
+        session,
+        hashed_password=get_password_hash(OLD_PASSWORD),
+        failed_login_count=LOCKOUT_THRESHOLD,
+        locked_until=utcnow() + timedelta(minutes=LOCKOUT_MINUTES),
+    )
+    raw = make_reset_token(session, user)
+    assert confirm_reset(unauth_client, raw).status_code == 200
+
+    # A fresh typo must count from 1, not re-lock on the old count.
+    assert login(unauth_client, user.cougarnet_email, OLD_PASSWORD).status_code == 401
+    assert login(unauth_client, user.cougarnet_email, NEW_PASSWORD).status_code == 200
 
 
 def test_confirm_expired_token_rejected(unauth_client, session, user):

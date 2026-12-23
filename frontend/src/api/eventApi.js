@@ -20,13 +20,14 @@ export function getMyReminders() {
   return api.get("/events/reminders/me", { headers: authHeaders() });
 }
 
-export function attendEvent(code, { broughtNewMember, newMemberName } = {}) {
+export function attendEvent(code, { broughtNewMember, newMemberName, woreShirt } = {}) {
   return api.post(
     "/events/attend",
     {
       code,
       brought_new_member: broughtNewMember ?? false,
       new_member_name: newMemberName ?? null,
+      wore_shirt: woreShirt ?? false,
     },
     { headers: authHeaders() },
   );
