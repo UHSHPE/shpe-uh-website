@@ -11,7 +11,7 @@ import EventAttendancePanel from "../components/EventAttendancePanel";
 import EventStatsPanel from "../components/EventStatsPanel";
 import Pagination from "../components/Pagination";
 import useDocumentTitle from "../hooks/useDocumentTitle";
-import usePagination, { PAGE_SIZE } from "../hooks/usePagination";
+import usePagination from "../hooks/usePagination";
 
 // Chair/E-Board Events page — My Events (what the caller hosts) and All
 // Events (the whole chapter calendar). Route gate mirrors
@@ -31,6 +31,7 @@ export default function MyEventsPage() {
   useDocumentTitle("Events");
   const { user } = useAuth();
   const [tab, setTab] = useState("mine");
+  const [view, setView] = useState("upcoming"); // "upcoming" | "past"
   const [mineEvents, setMineEvents] = useState([]);
   const [allEvents, setAllEvents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -64,20 +65,18 @@ export default function MyEventsPage() {
 
   const events = tab === "mine" ? mineEvents : allEvents;
 
-  // Both lists run chronologically from the start of the semester, so page 1
-  // is the oldest events — the least useful place to land in November. Open
-  // on the page holding the next event that hasn't started yet, and leave the
-  // reader free to page backwards into the past from there.
-  const landingPage = useMemo(() => upcomingPage(events), [events]);
+  // The API returns each list oldest first. Upcoming keeps that order (soonest
+  // first); Past flips it so the most recent event is on top.
+  const visible = useMemo(
+    () =>
+      view === "past"
+        ? events.filter(isPast).reverse()
+        : events.filter((ev) => !isPast(ev)),
+    [events, view]
+  );
 
   // Above the early returns below — a hook can't be called conditionally.
-  // The length rides in resetKey because landingPage isn't knowable on the
-  // first render (the list is still being fetched); folding it in is what
-  // makes the jump fire once the data lands, as well as on a tab switch.
-  const pager = usePagination(events, {
-    resetKey: `${tab}|${events.length}`,
-    initialPage: landingPage,
-  });
+  const pager = usePagination(visible, { resetKey: `${tab}|${view}` });
 
   if (!user) {
     return (
@@ -144,11 +143,46 @@ export default function MyEventsPage() {
         })}
       </div>
 
+      {events.length > 0 && (
+        <div role="group" aria-label="Which events to show" style={{ display: "inline-flex", padding: "4px", gap: "4px", marginBottom: "18px", borderRadius: "999px", background: "var(--page-bg)", border: "1px solid var(--border)" }}>
+          {[
+            { key: "upcoming", label: "Upcoming" },
+            { key: "past", label: "Past" },
+          ].map((v) => {
+            const active = view === v.key;
+            return (
+              <button
+                key={v.key}
+                onClick={() => setView(v.key)}
+                aria-pressed={active}
+                style={{
+                  padding: "8px 20px",
+                  borderRadius: "999px",
+                  border: "none",
+                  background: active ? "var(--shpe-navy)" : "transparent",
+                  color: active ? "#fff" : "var(--muted)",
+                  fontSize: "14px",
+                  fontFamily: "inherit",
+                  fontWeight: active ? 700 : 600,
+                  cursor: "pointer",
+                }}
+              >
+                {v.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {loading ? (
         <p style={{ color: "var(--muted)", fontSize: "14px" }}>Loading events…</p>
       ) : events.length === 0 ? (
         <div style={{ border: "1px solid var(--border)", borderRadius: "12px", padding: "48px 24px", textAlign: "center", color: "var(--muted)", fontSize: "14px", background: "#fff" }}>
           {tab === "mine" ? "You aren't hosting any events yet." : "No events on the calendar yet."}
+        </div>
+      ) : visible.length === 0 ? (
+        <div style={{ border: "1px solid var(--border)", borderRadius: "12px", padding: "48px 24px", textAlign: "center", color: "var(--muted)", fontSize: "14px", background: "#fff" }}>
+          {view === "upcoming" ? "No upcoming events. Earlier ones are under Past." : "No past events yet."}
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -268,14 +302,10 @@ const secondaryBtnStyle = {
   cursor: "pointer",
 };
 
-// 1-based page holding the first event that hasn't started yet. An all-past
-// list lands on its LAST page (the most recent events) rather than page 1 —
-// once the semester is over, "the end of the list" is what someone opening
-// this page is looking for either way.
-function upcomingPage(events) {
-  if (events.length === 0) return 1;
-  const now = Date.now();
-  const index = events.findIndex((ev) => parseUTC(ev.start_time) >= now);
-  if (index === -1) return Math.max(1, Math.ceil(events.length / PAGE_SIZE));
-  return Math.floor(index / PAGE_SIZE) + 1;
+// Past starts the day after an event ends, not at its end time: members scan
+// the sign-out QR as it wraps up, and the codes work until midnight too.
+function isPast(event) {
+  const lastDay = parseUTC(event.end_time ?? event.start_time);
+  lastDay.setHours(23, 59, 59, 999);
+  return lastDay < new Date();
 }
