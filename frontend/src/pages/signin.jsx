@@ -31,7 +31,8 @@ export default function SignIn() {
       } else if (err.response?.status === 403) {
         setError("Please verify your email first. Check your inbox for the verification link.");
       } else if (err.response?.status === 429) {
-        setError("Too many attempts. Please wait a minute and try again.");
+        // Only a locked account sends a detail; the per-IP rate limit doesn't.
+        setError(err.response.data?.detail ?? "Too many attempts. Please wait a minute and try again.");
       } else {
         setError("Something went wrong. Please try again.");
       }

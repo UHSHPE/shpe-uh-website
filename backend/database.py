@@ -45,6 +45,12 @@ engine = create_engine(
     echo=os.getenv("SQL_ECHO", "").strip().lower() in ("1", "true", "yes"),
     # Recycles connections the database dropped (container restart, idle timeout).
     pool_pre_ping=True,
+    # Up to 80 connections in a burst (the default is 15), 20 kept open when idle.
+    # An async route that waits for a connection blocks the event loop, so running
+    # out stalls the whole site. Must stay under Postgres's max_connections (100
+    # by default), which overlapping deploys share.
+    pool_size=20,
+    max_overflow=60,
 )
 
 # The only databases a destructive local script (seed.py) may write to. The host

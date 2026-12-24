@@ -20,13 +20,14 @@ export function getMyReminders() {
   return api.get("/events/reminders/me", { headers: authHeaders() });
 }
 
-export function attendEvent(code, { broughtNewMember, newMemberName } = {}) {
+export function attendEvent(code, { broughtNewMember, newMemberName, woreShirt } = {}) {
   return api.post(
     "/events/attend",
     {
       code,
       brought_new_member: broughtNewMember ?? false,
       new_member_name: newMemberName ?? null,
+      wore_shirt: woreShirt ?? false,
     },
     { headers: authHeaders() },
   );
@@ -38,6 +39,19 @@ export function getMyEvents() {
 
 export function getAllChairEvents() {
   return api.get("/events/all", { headers: authHeaders() });
+}
+
+// Committee meetings: chair only. startTime is an ISO string with a timezone.
+export function createMeeting(startTime) {
+  return api.post("/events/meetings", { start_time: startTime }, { headers: authHeaders() });
+}
+
+export function updateMeeting(meetingId, startTime) {
+  return api.patch(`/events/meetings/${meetingId}`, { start_time: startTime }, { headers: authHeaders() });
+}
+
+export function deleteMeeting(meetingId) {
+  return api.delete(`/events/meetings/${meetingId}`, { headers: authHeaders() });
 }
 
 export function getEventStats(eventId) {

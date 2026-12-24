@@ -11,9 +11,9 @@ from models.user.multi_selections.user_prof_dev import UserProfDev
 from models.user.multi_selections.user_race_ethnicity import UserRaceEthnicity
 from models.user.user import User
 from models.user.user_schemas import UserCreate, UserOut
+from security.hashing import verify_password
 from security.jwt import ACCESS_TOKEN_EXPIRE_MINUTES, Token, create_access_token
 from services import hibp_services
-from services.auth_user import authenticate_user
 from services.user_services import create_user, get_user_by_user_id
 from services.dependencies import SessionDependencies, get_current_user
 from services.rate_limit import limiter, LOGIN_LIMIT, SIGNUP_LIMIT
@@ -39,6 +39,11 @@ router = APIRouter(tags=["Auth"])
 # limit on /login — this one follows the account, not the attacker's IP.
 LOCKOUT_THRESHOLD = 10
 LOCKOUT_MINUTES = 10
+# The sign-in page shows this text as is.
+LOCKED_DETAIL = (
+    f"Too many wrong passwords. Try again in {LOCKOUT_MINUTES} minutes, "
+    "or reset your password to sign in now."
+)
 
 PWNED_PASSWORD_DETAIL = "This password has appeared in a data breach — choose a different one."
 
@@ -73,30 +78,49 @@ async def login_for_token(request: Request, form_data: Annotated[OAuth2PasswordR
     if db_user and db_user.locked_until:
         if utcnow() < db_user.locked_until:
             # Cheap reject before the Argon2 verify — the lock stands.
-            raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+            raise HTTPException(status_code=429, detail=LOCKED_DETAIL)
         # Lock expired: clear it and evaluate this attempt normally.
         db_user.locked_until = None
         db_user.failed_login_count = 0
         session.add(db_user)
         session.commit()
 
+    bad_credentials = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Incorrect username or password",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if db_user is None:
+        raise bad_credentials
+
+    # Give the connection back before the slow hash. Held through it, a burst of
+    # logins drains the pool, and the next lookup then blocks the event loop the
+    # holders need to finish. Copy the fields first: reading one off db_user
+    # after the commit would reload it and take a connection again.
+    user_id, hashed_password = db_user.id, db_user.hashed_password
+    session.commit()
+
     # to_thread because verify_password is argon2id (64 MiB, ~100 ms by
     # design). Run inline it would freeze the event loop for that whole
     # window — at an event, 300 logins would serialize into a stalled site.
-    user = await asyncio.to_thread(authenticate_user, session, email, form_data.password)
-    if not user:
-        if db_user:
-            db_user.failed_login_count += 1
-            if db_user.failed_login_count >= LOCKOUT_THRESHOLD:
-                db_user.locked_until = utcnow() + timedelta(minutes=LOCKOUT_MINUTES)
-            # Commit EVERY failure so the count persists across requests.
-            session.add(db_user)
-            session.commit()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    password_ok = await asyncio.to_thread(verify_password, form_data.password, hashed_password)
+
+    # Reload: the row may have been changed or deleted during the hash. No await
+    # from here on, so concurrent failures can't overwrite each other's count.
+    user = get_user_by_user_id(session, user_id)
+    if user is None:
+        raise bad_credentials
+    if user.locked_until and utcnow() < user.locked_until:
+        raise HTTPException(status_code=429, detail=LOCKED_DETAIL)
+
+    if not password_ok:
+        user.failed_login_count += 1
+        if user.failed_login_count >= LOCKOUT_THRESHOLD:
+            user.locked_until = utcnow() + timedelta(minutes=LOCKOUT_MINUTES)
+        # Commit EVERY failure so the count persists across requests.
+        session.add(user)
+        session.commit()
+        raise bad_credentials
 
     # Successful login clears any accumulated failures.
     if user.failed_login_count or user.locked_until:

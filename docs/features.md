@@ -118,7 +118,8 @@ point-system chart:
 | Sign in to a general meeting | 3 |
 | Sign in to any other committee's event | 2 |
 | Sign out (any event) | 2 |
-| Bringing a new member | +2 |
+| Bringing a new member to a general meeting (their name is required) | +2 |
+| Wearing your SHPE shirt to a general meeting | +2 |
 
 Three rules keep the codes from being abused: scanning the same code twice never awards twice, a
 code doesn't work until roughly an hour before the event starts, and it stops working once the
