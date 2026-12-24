@@ -30,6 +30,7 @@ def test_sign_in_awards_points_and_creates_row(client, session, user):
     assert body["points_awarded"] == 2
     assert body["total_points"] == 2
     assert body["event_id"] == event.id
+    assert body["has_sign_out"] is True
     assert body["signed_in_at"] is not None
     assert body["signed_out_at"] is None
 
@@ -185,6 +186,14 @@ def test_new_member_without_a_name_is_rejected(client, session, user, name):
     assert user.points == 0
 
 
+def test_a_new_member_name_over_100_characters_is_rejected(client, session):
+    event = make_event(session, title="GM 1", event_type="eboard", start_in=timedelta(0))
+    body = {"code": event.sign_in_code, "brought_new_member": True}
+
+    assert client.post("/events/attend", json={**body, "new_member_name": "A" * 101}).status_code == 422
+    assert client.post("/events/attend", json={**body, "new_member_name": "A" * 100}).status_code == 200
+
+
 def test_gbm_sign_in_awards_three_points(client, session):
     make_event(
         session,
@@ -312,6 +321,7 @@ def test_committee_meeting_sign_in_awards_two_points(client, session, user):
     body = resp.json()
     assert body["action"] == "sign_in"
     assert body["points_awarded"] == 2
+    assert body["has_sign_out"] is False
     assert body["total_points"] == 2
     assert session.get(EventAttendance, (user.id, meeting.id)).points_awarded == 2
 

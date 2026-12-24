@@ -13,8 +13,9 @@ from models.user.user import User
 from models.user.user_enums import EBOARD_ROLES, Role
 from services.attendance_queries import add_event_with_host, chair_committee, committee_meetings
 from services.event_services import live_events
-from services.event_tracker_services import SHEET_TZ, to_utc
+from services.event_tracker_services import SHEET_TZ, local_date, to_utc
 from services.points import POINT_VALUES, sign_in_points
+from services.reminder_services import reschedule_reminders
 from services.time_services import utcnow
 
 # "Did you bring a new member?" bonus — capped at once per event by the
@@ -181,7 +182,8 @@ def _commit_award(session, user: User, attendance: EventAttendance, points: int)
     """Commit the row and the points together. False when a simultaneous first
     scan inserted the row first (no row existed to lock); the caller retries."""
     session.add(attendance)
-    user.points += points
+    # Added in SQL, not Python: another award may have landed since user was loaded.
+    user.points = User.points + points
     session.add(user)
     try:
         session.commit()
@@ -309,6 +311,10 @@ def code_scoped_events(session, user: User) -> list[Event]:
     return host_scoped_events(session, user)
 
 
+def _naive_utc(aware: datetime) -> datetime:
+    return aware.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def create_committee_meeting(session, user: User, start_time: datetime) -> Event | None:
     """A sign-in-only meeting for the caller's own committee, or None when they
     chair no committee (the route's 403). start_time must be timezone-aware."""
@@ -317,7 +323,7 @@ def create_committee_meeting(session, user: User, start_time: datetime) -> Event
         return None
     meeting = Event(
         title=f"{committee.name} Meeting",
-        start_time=start_time.astimezone(timezone.utc).replace(tzinfo=None),
+        start_time=_naive_utc(start_time),
         # Same host slug the sheet sync stores: social_chair -> "social".
         event_type=committee.chair_role.name.removesuffix("_chair"),
         sign_in_code=secrets.token_urlsafe(nbytes=16),
@@ -335,3 +341,38 @@ def list_committee_meetings(session, user: User) -> list[Event] | None:
     if committee is None:
         return None
     return committee_meetings(session, committee.id)
+
+
+def meeting_day_taken(
+    meetings: list[Event], start_time: datetime, moving: Event | None = None,
+) -> bool:
+    """True when one of the committee's meetings is already on start_time's
+    Central day. `moving` is the meeting being edited, which can't block itself."""
+    day = local_date(_naive_utc(start_time))
+    return any(m is not moving and local_date(m.start_time) == day for m in meetings)
+
+
+def is_meeting_locked(meeting: Event, attendee_count: int) -> bool:
+    """A chair can change a meeting until it starts or someone scans in."""
+    return meeting.start_time <= utcnow() or attendee_count > 0
+
+
+def manageable_meeting_ids(session, user: User, counts: dict[int, int]) -> set[int]:
+    """The caller's own committee's meetings they may still edit or delete.
+    `counts` is attendee_counts() for the events being shown."""
+    meetings = list_committee_meetings(session, user) or []
+    return {m.id for m in meetings if not is_meeting_locked(m, counts.get(m.id, 0))}
+
+
+def move_committee_meeting(session, meeting: Event, start_time: datetime) -> None:
+    """Changes only the time: the sign-in code stays, so a downloaded QR still works."""
+    meeting.start_time = _naive_utc(start_time)
+    session.add(meeting)
+    reschedule_reminders(session, meeting.id, meeting.start_time)
+    session.commit()
+
+
+def delete_committee_meeting(session, meeting: Event) -> None:
+    meeting.deleted_at = utcnow()
+    session.add(meeting)
+    session.commit()

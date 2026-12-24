@@ -6,9 +6,11 @@
 from datetime import datetime
 
 import pytest
+from sqlalchemy import update
 
 from models.event import Event
 from models.event_attendance import EventAttendance
+from models.user.user import User
 from models.user.user_enums import Role
 from services import attendance_services
 from services.attendance_services import (
@@ -289,6 +291,21 @@ def test_sign_out_race_falls_back_to_already_signed_out(session, user, monkeypat
     assert attendance is not None
     session.refresh(user)
     assert user.points == 2
+
+
+@pytest.mark.parametrize("record, earned", [(record_sign_in, 3), (record_sign_out, 2)])
+def test_an_award_keeps_points_added_since_the_member_was_loaded(session, user, record, earned):
+    event = make_event(session, title="Resume Workshop", event_type="professional")
+    assert user.points == 0  # loaded, so the ORM now holds 0
+    session.exec(
+        update(User).where(User.id == user.id).values(points=10)
+        .execution_options(synchronize_session=False)
+    )
+
+    record(session, user, event)
+
+    session.refresh(user)
+    assert user.points == 10 + earned
 
 
 def test_record_sign_out_awards_separately(session, user):

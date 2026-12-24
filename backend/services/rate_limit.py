@@ -77,7 +77,8 @@ limiter = Limiter(key_func=client_ip)
 LOGIN_LIMIT = os.getenv("RATE_LIMIT_LOGIN", "300/minute")
 SIGNUP_LIMIT = os.getenv("RATE_LIMIT_SIGNUP", "60/hour")
 ORDER_LIMIT = os.getenv("RATE_LIMIT_ORDER", "60/minute")
-PASSWORD_RESET_LIMIT = os.getenv("RATE_LIMIT_PASSWORD_RESET", "20/hour")
+# Sized for a full GM where many members forgot their password.
+PASSWORD_RESET_LIMIT = os.getenv("RATE_LIMIT_PASSWORD_RESET", "200/hour")
 
 # QR check-in is the extreme case of the NAT problem above: the whole point is
 # that ~300 people scan within a couple of minutes, in one room, on one wifi
@@ -195,6 +196,24 @@ def join_budget_exhausted(user_id: int) -> bool:
 def record_join(user_id: int) -> None:
     """Spend one unit of this account's committee-join budget."""
     limiter.limiter.hit(_join_item, _JOIN_KEY, str(user_id))
+
+
+# Reset emails per ACCOUNT, checked and spent by POST /password-reset/request.
+# The per-IP limit is sized for a whole room, so this is what stops one
+# member's inbox from being flooded.
+PASSWORD_RESET_ACCOUNT_LIMIT = os.getenv("RATE_LIMIT_PASSWORD_RESET_ACCOUNT", "5/hour")
+_reset_item = limits.parse(PASSWORD_RESET_ACCOUNT_LIMIT)
+_RESET_KEY = "password-reset"
+
+
+def reset_budget_exhausted(user_id: int) -> bool:
+    """True when this account has used up its reset emails. Does not spend."""
+    return not limiter.limiter.test(_reset_item, _RESET_KEY, str(user_id))
+
+
+def record_reset(user_id: int) -> None:
+    """Spend one unit of this account's reset-email budget."""
+    limiter.limiter.hit(_reset_item, _RESET_KEY, str(user_id))
 
 
 def limit_count(limit: str) -> int:

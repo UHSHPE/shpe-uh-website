@@ -252,7 +252,8 @@ def add_gallery_points_to_user(photo: GalleryPhoto, session: SessionDependencies
         gallery_photo_id=photo.id
     )
 
-    submitter.points += PHOTO_APPROVAL_POINTS
+    # Added in SQL, not Python: another award may have landed since submitter was loaded.
+    submitter.points = User.points + PHOTO_APPROVAL_POINTS
     session.add(award)
     session.add(submitter)
 

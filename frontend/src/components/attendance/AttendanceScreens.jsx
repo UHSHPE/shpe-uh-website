@@ -269,6 +269,7 @@ export function ConfirmAttendanceScreen({ preview, user, onConfirm }) {
                   autoComplete="off"
                   autoFocus
                   required
+                  maxLength={100}
                   value={newMemberName}
                   onChange={(event) => setNewMemberName(event.target.value)}
                 />
@@ -381,7 +382,7 @@ export function AttendanceSuccessScreen({ result, user }) {
               one.
             </p>
           </Reveal>
-        ) : (
+        ) : result?.has_sign_out ? (
           <Reveal delay={0.4} style={{ width: "100%", maxWidth: "320px" }}>
             <div
               style={{
@@ -396,7 +397,7 @@ export function AttendanceSuccessScreen({ result, user }) {
               Don't forget to scan the sign-out code before you leave.
             </div>
           </Reveal>
-        )}
+        ) : null}
       </div>
     </AttendanceShell>
   );

@@ -24,7 +24,7 @@ class Event(SQLModel, table=True):
 
 
 class MeetingCreate(SQLModel):
-    """POST /events/meetings body. The committee comes from the caller's role, never the body."""
+    """POST and PATCH /events/meetings body. The committee comes from the caller's role, never the body."""
     start_time: AwareDatetime
 
     @field_validator("start_time")
@@ -59,6 +59,8 @@ class EventChairOut(SQLModel):
     sign_in_code: str
     sign_out_code: str | None  # NULL for committee meetings
     attendee_count: int
+    is_committee_meeting: bool
+    can_manage: bool  # the caller may still edit or delete it; meetings only
 
 
 class EventAllOut(EventOut):
@@ -67,3 +69,5 @@ class EventAllOut(EventOut):
     sign_out_code: str | None = None
     attendee_count: int = 0
     can_view_roster: bool = False
+    is_committee_meeting: bool = False
+    can_manage: bool = False

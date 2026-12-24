@@ -3,6 +3,7 @@ import { QRCodeCanvas, QRCodeSVG } from "qrcode.react";
 import { getEventScanCount } from "../api/api";
 import EventPresentView from "./EventPresentView";
 import { CloseIcon } from "./shopIcons";
+import { formatEventDay, formatEventTime } from "../utils/events";
 
 // "Noche de Café / GBM #3" -> "noche-de-cafe-gbm-3". Strips accents and
 // anything a filesystem or chat app might choke on; falls back to "event"
@@ -19,7 +20,8 @@ function fileSlug(title) {
   return slug || "event";
 }
 
-// QR modal for a hosted event — Sign in / Sign out segmented control, the
+// QR modal for a hosted event — Sign in / Sign out segmented control (left
+// out for committee meetings, which have no sign-out code), the
 // QR itself (encoding a URL to our own site so the member's native camera
 // opens it — no in-app scanner, see CLAUDE.md "QR attendance & points"),
 // and a live scan counter polled every 5s. Escape-to-close, role="dialog",
@@ -118,7 +120,9 @@ export default function EventQrModal({ event, onClose }) {
       const href = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = href;
-      link.download = `${fileSlug(event.title)}-${modeLabel}-qr.png`;
+      // Dated for meetings: they all share a title, and last week's QR is expired.
+      const name = event.is_committee_meeting ? `${event.title} ${formatEventDay(event.start_time)}` : event.title;
+      link.download = `${fileSlug(name)}-${modeLabel}-qr.png`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -163,9 +167,15 @@ export default function EventQrModal({ event, onClose }) {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 24px", borderBottom: "1px solid var(--border)" }}>
-          <h3 id="qr-modal-title" style={{ margin: 0, fontSize: "17px", fontWeight: 800, color: "var(--ink)" }}>
-            {event.title}
-          </h3>
+          <div>
+            <h3 id="qr-modal-title" style={{ margin: 0, fontSize: "17px", fontWeight: 800, color: "var(--ink)" }}>
+              {event.title}
+            </h3>
+            {/* A committee's meetings all share one title; the date tells them apart. */}
+            <p style={{ margin: "2px 0 0", fontSize: "13px", color: "var(--muted)" }}>
+              {formatEventDay(event.start_time)} · {formatEventTime(event.start_time, event.end_time)}
+            </p>
+          </div>
           <button
             ref={closeRef}
             onClick={onClose}
@@ -178,33 +188,35 @@ export default function EventQrModal({ event, onClose }) {
 
         <div style={{ padding: "28px 24px", display: "flex", flexDirection: "column", alignItems: "center", gap: "20px" }}>
           {/* Segmented control */}
-          <div role="group" aria-label="Which code to show" style={{ display: "inline-flex", padding: "4px", gap: "4px", borderRadius: "999px", background: "var(--page-bg)", border: "1px solid var(--border)" }}>
-            {[
-              { key: "signIn", label: "Sign in" },
-              { key: "signOut", label: "Sign out" },
-            ].map((seg) => {
-              const active = mode === seg.key;
-              return (
-                <button
-                  key={seg.key}
-                  onClick={() => setMode(seg.key)}
-                  aria-pressed={active}
-                  style={{
-                    padding: "8px 20px",
-                    borderRadius: "999px",
-                    border: "none",
-                    background: active ? "var(--shpe-navy)" : "transparent",
-                    color: active ? "#fff" : "var(--muted)",
-                    fontSize: "14px",
-                    fontWeight: active ? 700 : 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  {seg.label}
-                </button>
-              );
-            })}
-          </div>
+          {event.sign_out_code && (
+            <div role="group" aria-label="Which code to show" style={{ display: "inline-flex", padding: "4px", gap: "4px", borderRadius: "999px", background: "var(--page-bg)", border: "1px solid var(--border)" }}>
+              {[
+                { key: "signIn", label: "Sign in" },
+                { key: "signOut", label: "Sign out" },
+              ].map((seg) => {
+                const active = mode === seg.key;
+                return (
+                  <button
+                    key={seg.key}
+                    onClick={() => setMode(seg.key)}
+                    aria-pressed={active}
+                    style={{
+                      padding: "8px 20px",
+                      borderRadius: "999px",
+                      border: "none",
+                      background: active ? "var(--shpe-navy)" : "transparent",
+                      color: active ? "#fff" : "var(--muted)",
+                      fontSize: "14px",
+                      fontWeight: active ? 700 : 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {seg.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 300px when there's room; shrinks with the card on narrow phones
               (334 = 300 + 16px padding + 1px border, each side). */}

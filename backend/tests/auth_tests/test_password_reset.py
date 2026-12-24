@@ -13,7 +13,7 @@ from models.user.pw_reset_token import PasswordResetToken
 from routes.auth_routes import LOCKOUT_MINUTES, LOCKOUT_THRESHOLD
 from security.hashing import get_password_hash, verify_password
 from services.pw_reset_services import generate_reset_token
-from services.rate_limit import LOGIN_LIMIT, limit_count
+from services.rate_limit import LOGIN_LIMIT, PASSWORD_RESET_ACCOUNT_LIMIT, limit_count
 from services.time_services import utcnow
 from tests.conftest import make_user
 
@@ -235,3 +235,33 @@ def test_login_rate_limited_once_the_ip_budget_is_spent(unauth_client, session):
         res = login(unauth_client, "test@cougarnet.uh.edu", "wrongpassword")
         assert res.status_code == 401
     assert login(unauth_client, "test@cougarnet.uh.edu", "wrongpassword").status_code == 429
+
+
+def test_reset_past_account_cap_is_silent_and_keeps_last_link(unauth_client, session, user, sent_emails):
+    cap = limit_count(PASSWORD_RESET_ACCOUNT_LIMIT)
+    for _ in range(cap):
+        allowed = request_reset(unauth_client, user.cougarnet_email)
+    assert len(sent_emails) == cap
+
+    capped = request_reset(unauth_client, user.cougarnet_email)
+
+    assert capped.status_code == allowed.status_code == 200
+    assert capped.content == allowed.content
+    assert len(sent_emails) == cap
+    assert len(session.exec(select(PasswordResetToken)).all()) == cap
+    last_raw = extract_token(sent_emails[-1]["body"])
+    assert confirm_reset(unauth_client, last_raw).status_code == 200
+
+
+def test_reset_account_cap_does_not_affect_other_accounts(unauth_client, session, user, sent_emails):
+    other = make_user(
+        session,
+        cougarnet_email="other@cougarnet.uh.edu",
+        personal_email="other@gmail.com",
+        psid="7654321",
+    )
+    for _ in range(limit_count(PASSWORD_RESET_ACCOUNT_LIMIT) + 1):
+        request_reset(unauth_client, user.cougarnet_email)
+
+    assert request_reset(unauth_client, other.cougarnet_email).status_code == 200
+    assert sent_emails[-1]["to"] == other.cougarnet_email

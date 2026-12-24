@@ -21,7 +21,8 @@ class AttendRequest(SQLModel):
     """New-member fields apply only to sign-in; sign-out scans ignore them."""
     code: str
     brought_new_member: bool = False
-    new_member_name: str | None = None
+    # The attend page's name input has the same maxLength.
+    new_member_name: str | None = Field(default=None, max_length=100)
     wore_shirt: bool = False
 
 
@@ -32,6 +33,7 @@ class AttendResult(SQLModel):
     event_title: str
     points_awarded: int
     total_points: int
+    has_sign_out: bool  # False for committee meetings, so the page skips the sign-out reminder
     signed_in_at: datetime | None = None
     signed_out_at: datetime | None = None
 

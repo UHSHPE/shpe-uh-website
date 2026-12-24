@@ -10,7 +10,7 @@ from models.event_reminder import EventReminder, EventReminderOut
 from models.event_stats import EventStatsOut
 from models.user.user import User
 from services import attendance_services, event_stats_services
-from services.event_services import get_live_event, live_events
+from services.event_services import get_live_event, get_public_event, public_events
 from services.dependencies import (
     SessionDependencies,
     get_current_user,
@@ -50,23 +50,43 @@ def _event_out(event: Event) -> EventOut:
 
 
 MEETINGS_FORBIDDEN = "Only committee chairs can manage committee meetings"
+MEETING_LOCKED = "This meeting has already started or been scanned, so it can't be changed."
+MEETING_DAY_TAKEN = "Your committee already has a meeting that day."
 
 
-def _chair_out(event: Event, attendee_count: int) -> EventChairOut:
-    sign_in_points, _ = attendance_services.default_points(event)
-    return EventChairOut(
-        id=event.id,
-        title=event.title,
-        description=event.description,
-        location=event.location,
-        start_time=event.start_time,
-        end_time=event.end_time,
-        points_value=sign_in_points,
-        event_type=event.event_type,
-        sign_in_code=event.sign_in_code,
-        sign_out_code=event.sign_out_code,
-        attendee_count=attendee_count,
-    )
+def _chair_out(session, user: User, events: list[Event]) -> list[EventChairOut]:
+    counts = attendance_services.attendee_counts(session, [e.id for e in events])
+    manageable_ids = attendance_services.manageable_meeting_ids(session, user, counts)
+    return [
+        EventChairOut(
+            **_event_out(event).model_dump(),
+            sign_in_code=event.sign_in_code,
+            sign_out_code=event.sign_out_code,
+            attendee_count=counts.get(event.id, 0),
+            is_committee_meeting=event.is_committee_meeting,
+            can_manage=event.id in manageable_ids,
+        )
+        for event in events
+    ]
+
+
+def _own_meetings(session, user: User) -> list[Event]:
+    """The caller's committee's live meetings, or a 403 if they chair none."""
+    meetings = attendance_services.list_committee_meetings(session, user)
+    if meetings is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MEETINGS_FORBIDDEN)
+    return meetings
+
+
+def _editable_meeting(session, meetings: list[Event], event_id: int) -> Event:
+    """One of the caller's own meetings, provided it can still be changed."""
+    meeting = next((m for m in meetings if m.id == event_id), None)
+    if meeting is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
+    count = attendance_services.attendee_counts(session, [event_id]).get(event_id, 0)
+    if attendance_services.is_meeting_locked(meeting, count):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MEETING_LOCKED)
+    return meeting
 
 
 @router.get('/upcoming', response_model=list[EventOut])
@@ -78,7 +98,7 @@ async def get_upcoming_events(
     now = utcnow()
     cutoff = now + timedelta(days=days)
     stmt = (
-        live_events()
+        public_events()
         .where(Event.start_time >= now, Event.start_time <= cutoff)
         .order_by(Event.start_time)
     )
@@ -91,7 +111,7 @@ async def get_upcoming_events(
 # browser blocks as mixed content on an https page. See "What NOT to do".
 @router.get('', response_model=list[EventOut])
 async def get_all_events(session: SessionDependencies):
-    return [_event_out(e) for e in session.exec(live_events().order_by(Event.start_time)).all()]
+    return [_event_out(e) for e in session.exec(public_events().order_by(Event.start_time)).all()]
 
 
 # --- QR attendance & points ---
@@ -152,6 +172,7 @@ async def attend_event(
         event_title=event.title,
         points_awarded=points,
         total_points=user.points,
+        has_sign_out=event.sign_out_code is not None,
         signed_in_at=attendance.signed_in_at,
         signed_out_at=attendance.signed_out_at,
     )
@@ -171,9 +192,7 @@ async def get_my_hosted_events(
     # without this a president, who is scoped to every event, 500s here on
     # response validation.
     attendance_services.ensure_event_codes(session, events)
-    counts = attendance_services.attendee_counts(session, [e.id for e in events])
-
-    return [_chair_out(event, counts.get(event.id, 0)) for event in events]
+    return _chair_out(session, user, events)
 
 
 @router.post('/meetings', response_model=EventChairOut, status_code=status.HTTP_201_CREATED)
@@ -182,12 +201,12 @@ async def create_committee_meeting(
     user: Annotated[User, Depends(get_current_user)],
     session: SessionDependencies,
 ):
-    """A sign-in-only meeting for the caller's own committee. The service is
-    the only gate: it matches the live role to a real committee."""
+    """A sign-in-only meeting for the caller's own committee, which comes from
+    their live role, one per Central day."""
+    if attendance_services.meeting_day_taken(_own_meetings(session, user), payload.start_time):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MEETING_DAY_TAKEN)
     meeting = attendance_services.create_committee_meeting(session, user, payload.start_time)
-    if meeting is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MEETINGS_FORBIDDEN)
-    return _chair_out(meeting, 0)
+    return _chair_out(session, user, [meeting])[0]
 
 
 @router.get('/meetings', response_model=list[EventChairOut])
@@ -195,11 +214,32 @@ async def list_committee_meetings(
     user: Annotated[User, Depends(get_current_user)],
     session: SessionDependencies,
 ):
-    meetings = attendance_services.list_committee_meetings(session, user)
-    if meetings is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MEETINGS_FORBIDDEN)
-    counts = attendance_services.attendee_counts(session, [m.id for m in meetings])
-    return [_chair_out(m, counts.get(m.id, 0)) for m in meetings]
+    return _chair_out(session, user, _own_meetings(session, user))
+
+
+@router.patch('/meetings/{event_id}', response_model=EventChairOut)
+async def move_committee_meeting(
+    event_id: int,
+    payload: MeetingCreate,
+    user: Annotated[User, Depends(get_current_user)],
+    session: SessionDependencies,
+):
+    meetings = _own_meetings(session, user)
+    meeting = _editable_meeting(session, meetings, event_id)
+    if attendance_services.meeting_day_taken(meetings, payload.start_time, moving=meeting):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MEETING_DAY_TAKEN)
+    attendance_services.move_committee_meeting(session, meeting, payload.start_time)
+    return _chair_out(session, user, [meeting])[0]
+
+
+@router.delete('/meetings/{event_id}', status_code=status.HTTP_204_NO_CONTENT)
+async def delete_committee_meeting(
+    event_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    session: SessionDependencies,
+):
+    meeting = _editable_meeting(session, _own_meetings(session, user), event_id)
+    attendance_services.delete_committee_meeting(session, meeting)
 
 
 @router.get('/all', response_model=list[EventAllOut])
@@ -209,6 +249,8 @@ async def get_all_events_for_chairs(
 ):
     """Every chapter event for a chair/E-Board member — same gate as
     /events/mine, but each row also reports what this caller may do with it.
+    Committee meetings are private, so one is listed only for a caller who may
+    present its code; other chairs don't see the row at all.
 
     An E-Board member gets the sign-in/out codes for every event (officers
     cover the door at events they didn't organize; see
@@ -218,12 +260,13 @@ async def get_all_events_for_chairs(
     and emails while a code doesn't. Both are advisory for the UI — every
     downstream endpoint re-checks.
     """
-    events = session.exec(live_events().order_by(Event.start_time)).all()
     coded = attendance_services.code_scoped_events(session, user)
     attendance_services.ensure_event_codes(session, coded)
     coded_ids = {e.id for e in coded}
+    events = session.exec(public_events(meeting_ids=coded_ids).order_by(Event.start_time)).all()
     roster_ids = {e.id for e in attendance_services.host_scoped_events(session, user)}
     counts = attendance_services.attendee_counts(session, [e.id for e in events])
+    manageable_ids = attendance_services.manageable_meeting_ids(session, user, counts)
 
     out = []
     for event in events:
@@ -235,6 +278,8 @@ async def get_all_events_for_chairs(
             sign_out_code=event.sign_out_code if may_see_codes else None,
             attendee_count=counts.get(event.id, 0),
             can_view_roster=event.id in roster_ids,
+            is_committee_meeting=event.is_committee_meeting,
+            can_manage=event.id in manageable_ids,
         ))
     return out
 
@@ -256,8 +301,9 @@ async def get_code_preview(
 
     Security: this is a public code oracle, but the only fields it leaks to
     someone already holding a code (title/time/location) are already public
-    via GET /events -- the incremental leak is zero. Codes are 128-bit
-    secrets.token_urlsafe(16), so enumeration is infeasible; the rate limit
+    via GET /events -- the incremental leak is zero. (Committee meetings aren't
+    on GET /events, but anyone holding a meeting's code may attend it.)
+    Codes are 128-bit secrets.token_urlsafe(16), so enumeration is infeasible; the rate limit
     is belt-and-braces. Declared BEFORE /{event_id}/attendance for route-
     ordering discipline, same as /shop/orders/me before /shop/orders/{code}.
     """
@@ -428,7 +474,7 @@ async def set_event_reminder(
     user: Annotated[User, Depends(get_current_user)],
     session: SessionDependencies,
 ):
-    event = get_live_event(session, event_id)
+    event = get_public_event(session, event_id)
     if event is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 

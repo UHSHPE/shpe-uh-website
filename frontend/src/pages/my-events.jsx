@@ -1,20 +1,23 @@
 /* eslint-disable no-unused-vars */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useAuth } from "../context/AuthContext";
+import { useCart } from "../context/CartContext";
 import { getAllChairEvents, getMyEvents } from "../api/api";
 import { isChair, isEboard } from "../utils/shop";
 import { eventColor, eventTypeLabel, formatEventDay, formatEventTime, parseUTC } from "../utils/events";
 import EventQrModal from "../components/EventQrModal";
 import EventAttendancePanel from "../components/EventAttendancePanel";
 import EventStatsPanel from "../components/EventStatsPanel";
+import { DeleteMeetingDialog, MeetingFormDialog } from "../components/MeetingDialogs";
 import Pagination from "../components/Pagination";
 import useDocumentTitle from "../hooks/useDocumentTitle";
 import usePagination from "../hooks/usePagination";
 
-// Chair/E-Board Events page — My Events (what the caller hosts) and All
-// Events (the whole chapter calendar). Route gate mirrors
+// Chair/E-Board Events page — My Events (what the caller hosts), All Events
+// (the whole chapter calendar) and, for chairs only, Committee Meetings (their
+// own committee's, kept out of the other two tabs). Route gate mirrors
 // pages/shop-manager.jsx: PrivateRoute handles "must be signed in", this
 // page bounces anyone who isn't a chair or E-Board member back to the
 // dashboard. isChair is NOT a superset of isEboard (the president is E-Board
@@ -30,7 +33,8 @@ import usePagination from "../hooks/usePagination";
 export default function MyEventsPage() {
   useDocumentTitle("Events");
   const { user } = useAuth();
-  const [tab, setTab] = useState("mine");
+  const { showToast } = useCart();
+  const [tab, setTab] = useState("mine"); // "mine" | "all" | "meetings"
   const [view, setView] = useState("upcoming"); // "upcoming" | "past"
   const [mineEvents, setMineEvents] = useState([]);
   const [allEvents, setAllEvents] = useState([]);
@@ -40,6 +44,10 @@ export default function MyEventsPage() {
   // Which card is expanded, and into which panel. One at a time: the panels
   // are tall, and two open rosters push every other event off the screen.
   const [expanded, setExpanded] = useState(null); // { id, panel: "attendance" | "stats" }
+  const [meetingForm, setMeetingForm] = useState(null); // { meeting } to edit, {} to create
+  const [deletingMeeting, setDeletingMeeting] = useState(null);
+  const [editedId, setEditedId] = useState(null); // row showing the "QR hasn't changed" note
+  const newMeetingRef = useRef(null);
 
   const authorized = user && (isChair(user) || isEboard(user));
 
@@ -63,7 +71,11 @@ export default function MyEventsPage() {
     };
   }, [authorized]);
 
-  const events = tab === "mine" ? mineEvents : allEvents;
+  // A chair's allEvents only ever holds their own committee's meetings.
+  const events = useMemo(
+    () => (tab === "mine" ? mineEvents : allEvents).filter((ev) => ev.is_committee_meeting === (tab === "meetings")),
+    [tab, mineEvents, allEvents]
+  );
 
   // The API returns each list oldest first. Upcoming keeps that order (soonest
   // first); Past flips it so the most recent event is on top.
@@ -90,10 +102,45 @@ export default function MyEventsPage() {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const noun = tab === "meetings" ? "meetings" : "events";
+
   function togglePanel(eventId, panel) {
     setExpanded((current) =>
       current && current.id === eventId && current.panel === panel ? null : { id: eventId, panel }
     );
+  }
+
+  // The API returns the saved row, so the list updates in place. The caller
+  // hosts it, hence the roster flag that only /events/all rows carry.
+  function handleMeetingSaved(meeting) {
+    const row = { ...meeting, can_view_roster: true };
+    setAllEvents((list) =>
+      [...list.filter((ev) => ev.id !== row.id), row].sort((a, b) => parseUTC(a.start_time) - parseUTC(b.start_time))
+    );
+    // ?. is required: React Compiler reads this during render, when no form is open.
+    if (meetingForm?.meeting) {
+      setEditedId(row.id);
+      showToast("Meeting updated");
+    } else {
+      setView("upcoming");
+      setQrEvent(row);
+    }
+    setMeetingForm(null);
+  }
+
+  function handleMeetingDeleted(meeting) {
+    setAllEvents((list) => list.filter((ev) => ev.id !== meeting.id));
+    setDeletingMeeting(null);
+    // The row's Delete button is gone, so focus has nowhere to return to.
+    newMeetingRef.current?.focus();
+    showToast("Meeting deleted");
+  }
+
+  // Quietly catch up after the server refused because this page was behind.
+  function refreshMeetings() {
+    getAllChairEvents()
+      .then((all) => setAllEvents(all.data))
+      .catch(() => {}); // the dialog is already showing the error that matters
   }
 
   return (
@@ -111,11 +158,13 @@ export default function MyEventsPage() {
         </p>
       )}
 
-      {/* Sub-tabs — underline style, matching Shop Manager / Members. */}
-      <div style={{ display: "flex", gap: "28px", borderBottom: "1px solid var(--border)", marginBottom: "22px" }}>
+      {/* Sub-tabs — underline style, matching Shop Manager / Members. The type
+          and gap shrink on phones so all three tabs fit on one line. */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0 clamp(8px, 2.6vw, 28px)", borderBottom: "1px solid var(--border)", marginBottom: "22px" }}>
         {[
           { key: "mine", label: "My Events" },
           { key: "all", label: "All Events" },
+          ...(isChair(user) ? [{ key: "meetings", label: "Committee Meetings" }] : []),
         ].map((t) => {
           const active = tab === t.key;
           return (
@@ -127,7 +176,7 @@ export default function MyEventsPage() {
                 border: "none",
                 background: "transparent",
                 padding: "10px 2px 14px",
-                fontSize: "16px",
+                fontSize: "clamp(14px, 3.7vw, 16px)",
                 fontFamily: "inherit",
                 fontWeight: active ? 700 : 500,
                 color: active ? "var(--shpe-navy)" : "var(--muted)",
@@ -143,46 +192,60 @@ export default function MyEventsPage() {
         })}
       </div>
 
-      {events.length > 0 && (
-        <div role="group" aria-label="Which events to show" style={{ display: "inline-flex", padding: "4px", gap: "4px", marginBottom: "18px", borderRadius: "999px", background: "var(--page-bg)", border: "1px solid var(--border)" }}>
-          {[
-            { key: "upcoming", label: "Upcoming" },
-            { key: "past", label: "Past" },
-          ].map((v) => {
-            const active = view === v.key;
-            return (
-              <button
-                key={v.key}
-                onClick={() => setView(v.key)}
-                aria-pressed={active}
-                style={{
-                  padding: "8px 20px",
-                  borderRadius: "999px",
-                  border: "none",
-                  background: active ? "var(--shpe-navy)" : "transparent",
-                  color: active ? "#fff" : "var(--muted)",
-                  fontSize: "14px",
-                  fontFamily: "inherit",
-                  fontWeight: active ? 700 : 600,
-                  cursor: "pointer",
-                }}
-              >
-                {v.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "18px" }}>
+        {events.length > 0 && (
+          <div role="group" aria-label="Which events to show" style={{ display: "inline-flex", padding: "4px", gap: "4px", borderRadius: "999px", background: "var(--page-bg)", border: "1px solid var(--border)" }}>
+            {[
+              { key: "upcoming", label: "Upcoming" },
+              { key: "past", label: "Past" },
+            ].map((v) => {
+              const active = view === v.key;
+              return (
+                <button
+                  key={v.key}
+                  onClick={() => setView(v.key)}
+                  aria-pressed={active}
+                  style={{
+                    padding: "8px 20px",
+                    borderRadius: "999px",
+                    border: "none",
+                    background: active ? "var(--shpe-navy)" : "transparent",
+                    color: active ? "#fff" : "var(--muted)",
+                    fontSize: "14px",
+                    fontFamily: "inherit",
+                    fontWeight: active ? 700 : 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {v.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === "meetings" && (
+          <button
+            ref={newMeetingRef}
+            className="primaryBtn"
+            disabled={loading}
+            onClick={() => setMeetingForm({})}
+            style={{ minHeight: "44px", marginLeft: "auto", padding: "10px 20px", fontSize: "14px", whiteSpace: "nowrap" }}
+          >
+            New committee meeting
+          </button>
+        )}
+      </div>
 
       {loading ? (
-        <p style={{ color: "var(--muted)", fontSize: "14px" }}>Loading events…</p>
+        <p style={{ color: "var(--muted)", fontSize: "14px" }}>Loading {noun}…</p>
       ) : events.length === 0 ? (
         <div style={{ border: "1px solid var(--border)", borderRadius: "12px", padding: "48px 24px", textAlign: "center", color: "var(--muted)", fontSize: "14px", background: "#fff" }}>
-          {tab === "mine" ? "You aren't hosting any events yet." : "No events on the calendar yet."}
+          {EMPTY_TEXT[tab]}
         </div>
       ) : visible.length === 0 ? (
         <div style={{ border: "1px solid var(--border)", borderRadius: "12px", padding: "48px 24px", textAlign: "center", color: "var(--muted)", fontSize: "14px", background: "#fff" }}>
-          {view === "upcoming" ? "No upcoming events. Earlier ones are under Past." : "No past events yet."}
+          {view === "upcoming" ? `No upcoming ${noun}. Earlier ones are under Past.` : `No past ${noun} yet.`}
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -233,6 +296,11 @@ export default function MyEventsPage() {
                     {ev.location && (
                       <p style={{ margin: "2px 0 0", fontSize: "13px", color: "var(--muted)" }}>📍 {ev.location}</p>
                     )}
+                    {editedId === ev.id && (
+                      <p role="status" style={{ margin: "6px 0 0", fontSize: "13px", fontWeight: 600, color: "var(--success-deep)" }}>
+                        Time updated. The QR code is the same, so one you already downloaded still works.
+                      </p>
+                    )}
                   </div>
 
                   {ev.points_value > 0 && (
@@ -256,7 +324,7 @@ export default function MyEventsPage() {
                       <button
                         onClick={() => setQrEvent(ev)}
                         className="primaryBtn"
-                        style={{ padding: "8px 16px", fontSize: "13px" }}
+                        style={{ minHeight: "44px", padding: "8px 16px", fontSize: "13px" }}
                       >
                         Show QR
                       </button>
@@ -274,6 +342,27 @@ export default function MyEventsPage() {
                     <button onClick={() => togglePanel(ev.id, "stats")} style={secondaryBtnStyle}>
                       {openPanel === "stats" ? "Hide stats" : "Stats"}
                     </button>
+                    {canManage(ev) && (
+                      <>
+                        <button
+                          onClick={() => {
+                            setEditedId(null);
+                            setMeetingForm({ meeting: ev });
+                          }}
+                          aria-label={`Edit ${ev.title}, ${formatEventDay(ev.start_time)}`}
+                          style={secondaryBtnStyle}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => setDeletingMeeting(ev)}
+                          aria-label={`Delete ${ev.title}, ${formatEventDay(ev.start_time)}`}
+                          style={{ ...secondaryBtnStyle, color: "var(--shpe-red)" }}
+                        >
+                          Delete
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -282,16 +371,39 @@ export default function MyEventsPage() {
               </div>
             );
           })}
-          <Pagination {...pager} label="events" />
+          <Pagination {...pager} label={noun} />
         </div>
       )}
 
+      {meetingForm && (
+        <MeetingFormDialog
+          meeting={meetingForm.meeting}
+          onSaved={handleMeetingSaved}
+          onStale={refreshMeetings}
+          onClose={() => setMeetingForm(null)}
+        />
+      )}
+      {deletingMeeting && (
+        <DeleteMeetingDialog
+          meeting={deletingMeeting}
+          onDeleted={handleMeetingDeleted}
+          onStale={refreshMeetings}
+          onClose={() => setDeletingMeeting(null)}
+        />
+      )}
       {qrEvent && <EventQrModal event={qrEvent} onClose={() => setQrEvent(null)} />}
     </div>
   );
 }
 
+const EMPTY_TEXT = {
+  mine: "You aren't hosting any events yet.",
+  all: "No events on the calendar yet.",
+  meetings: "No committee meetings yet. Create one to get its sign-in QR code.",
+};
+
 const secondaryBtnStyle = {
+  minHeight: "44px",
   borderRadius: "999px",
   padding: "8px 16px",
   fontSize: "13px",
@@ -301,6 +413,12 @@ const secondaryBtnStyle = {
   color: "var(--shpe-blue)",
   cursor: "pointer",
 };
+
+// The server's answer, plus the clock: a page left open past the start would
+// otherwise keep offering an edit that can only be refused.
+function canManage(event) {
+  return event.can_manage && parseUTC(event.start_time) > new Date();
+}
 
 // Past starts the day after an event ends, not at its end time: members scan
 // the sign-out QR as it wraps up, and the codes work until midnight too.

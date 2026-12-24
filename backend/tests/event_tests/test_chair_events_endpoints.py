@@ -361,3 +361,69 @@ def test_attendance_roster_403s_for_another_committees_meeting(chair_client, ses
     resp = chair_client.get(f"/events/{meeting.id}/attendance")
 
     assert resp.status_code == 403
+
+
+def test_a_meeting_is_not_on_the_public_calendar_or_dashboard(client, session, committee):
+    mixer = make_event(session, title="Mixer", start_in=timedelta(days=2))
+    make_meeting(session, committee, start_in=timedelta(days=2))
+
+    assert [e["id"] for e in client.get("/events").json()] == [mixer.id]
+    assert [e["id"] for e in client.get("/events/upcoming").json()] == [mixer.id]
+
+
+def test_setting_a_reminder_on_a_meeting_looks_like_an_unknown_event(client, session, committee):
+    meeting = make_meeting(session, committee)
+
+    resp = client.post(f"/events/{meeting.id}/remind")
+    unknown = client.post("/events/999999/remind")
+
+    assert resp.status_code == unknown.status_code == 404
+    assert resp.json() == unknown.json()
+
+
+def test_all_events_shows_a_chair_only_their_own_meetings(chair_client, session, committee):
+    other = make_committee(session, name="Outreach", chair_role=Role.outreach_chair)
+    mine = make_meeting(session, committee)
+    make_meeting(session, other)
+    mixer = make_event(session, title="Mixer")
+    link_host(session, mixer, committee)
+    not_mine = make_event(session, title="Beach Cleanup")
+    link_host(session, not_mine, other)
+
+    rows = {e["id"]: e for e in chair_client.get("/events/all").json()}
+
+    assert set(rows) == {mine.id, mixer.id, not_mine.id}
+    assert rows[mine.id]["sign_in_code"]
+    assert (rows[mine.id]["is_committee_meeting"], rows[mine.id]["can_manage"]) == (True, True)
+    # Hosting an ordinary event isn't enough: the sheet owns those.
+    assert (rows[mixer.id]["is_committee_meeting"], rows[mixer.id]["can_manage"]) == (False, False)
+
+
+def test_all_events_shows_an_officer_meetings_they_cannot_manage(officer_client, session, committee):
+    meeting = make_meeting(session, committee)
+
+    [row] = officer_client.get("/events/all").json()
+
+    assert row["id"] == meeting.id
+    assert row["sign_in_code"]
+    assert (row["is_committee_meeting"], row["can_manage"]) == (True, False)
+
+
+def test_a_president_sees_meetings_but_cannot_manage_them(president_client, session, committee):
+    make_meeting(session, committee)
+
+    for path in ("/events/mine", "/events/all"):
+        [row] = president_client.get(path).json()
+        assert (row["is_committee_meeting"], row["can_manage"]) == (True, False)
+
+
+def test_my_events_marks_a_meeting_unmanageable_once_scanned(chair_client, session, committee, user):
+    meeting = make_meeting(session, committee, start_in=timedelta(minutes=30))
+    [row] = chair_client.get("/events/mine").json()
+    assert row["can_manage"] is True
+
+    record_sign_in(session, user, meeting)
+
+    for path in ("/events/mine", "/events/all"):
+        [row] = chair_client.get(path).json()
+        assert row["can_manage"] is False
