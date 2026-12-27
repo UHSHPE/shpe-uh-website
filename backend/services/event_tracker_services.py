@@ -1,16 +1,15 @@
-import json, os, logging, re
+import os, logging, re
 import secrets
 from datetime import datetime, date, time
 from zoneinfo import ZoneInfo
-import gspread
 from dotenv import load_dotenv
-from google.oauth2.service_account import Credentials
 from sqlmodel import select
 from models.committee import Committee
 from models.event import Event
 from models.event_host import EventHost
 from models.event_reminder import EventReminder
 from models.user.user_enums import Role   
+from services import google_oauth
 from services.event_services import live_events
 from services.reminder_services import reschedule_reminders
 from services.time_services import utcnow
@@ -18,8 +17,8 @@ from services.time_services import utcnow
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 SHEET_TZ = ZoneInfo("America/Chicago")
+# Compared after _clean_header, so spell these without a trailing "?".
 COLUMNS = {"date":"DATE",
            "name":"EVENT NAME",
            "description":"DESCRIPTION",
@@ -27,7 +26,7 @@ COLUMNS = {"date":"DATE",
            "start_time":"START TIME",
            "end_time":"END TIME",
            "owners":"OWNER(S)",
-           "collab(s)": "COLLAB(S)?",}
+           "collab(s)": "COLLAB(S)",}
 
 # Event names (normalized: lowercased, whitespace-collapsed) to keep off the public calendar
 EXCLUDED_EVENTS = {
@@ -51,6 +50,7 @@ COMMITTEE_ROLES = {
     "academic":             Role.academic_chair,
     "wellness & athletics": Role.athletic_chair,
     "wellness & athletic":  Role.athletic_chair,   # singular: the OWNER(S) spelling
+    "athletic & wellness":  Role.athletic_chair,   # Spring 2027 OWNER(S) spelling
     "athletics":            Role.athletic_chair,   # points sheet Committee spelling
     "cfc":                  Role.career_fair_chair,
     "eec":                  Role.eec_chair,
@@ -95,29 +95,15 @@ class _NoMatch:
 
 NO_MATCH = _NoMatch()
 
-def is_configured() -> bool:
-    has_creds = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON") or os.getenv("CREDENTIALS")
-    return bool(has_creds and os.getenv("SHEET_ID"))
-
-def _service_account_credentials():
-    """Credentials from the inline JSON if present, else the file path.
-
-    The inline form exists for deployment: the key file is gitignored, so it
-    is never in the image, and container hosts have no secret-file mount.
-    Service-account JSON already escapes newlines inside private_key as
-    literal \\n, so `jq -c . key.json` yields a safe single-line env value.
-    The file path stays supported for local development (see the README).
-    """
-    raw = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
-    if raw:
-        return Credentials.from_service_account_info(json.loads(raw), scopes=SCOPES)
-    return Credentials.from_service_account_file(os.getenv("CREDENTIALS"), scopes=SCOPES)
-
 def get_worksheet():
-    if not is_configured():
+    """The tracker's first tab, or None when SHEET_ID is unset (sync is off).
+
+    SHEET_ID without a complete Google login raises instead: that is a broken
+    setup, and skipping quietly would just leave the calendar going stale."""
+    sheet_id = os.getenv("SHEET_ID", "").strip()
+    if not sheet_id:
         return None
-    creds = _service_account_credentials()
-    return gspread.authorize(creds).open_by_key(os.getenv("SHEET_ID")).sheet1
+    return google_oauth.get_client().open_by_key(sheet_id).sheet1
 
 def parse_time(raw: str) -> time | None:
     """A time, or None for blank / 'All Day' / 'TBD' cells."""
@@ -131,9 +117,21 @@ def parse_time(raw: str) -> time | None:
             continue
     return None                                   # 'All Day', 'TBD', etc.
 
-def parse_date(raw: str) -> date:
-    """Sheet DATE is MM/DD with no year -> assume the current Central year."""
-    year = datetime.now(SHEET_TZ).year
+def year_from_title(title: str) -> int:
+    """The year in a title like "Spring 2027 Event Tracker".
+
+    Raises ValueError unless there is exactly one, which stops the sync before
+    it touches the calendar: a guessed year would misfile every event."""
+    years = re.findall(r"(?<!\d)20\d{2}(?!\d)", title)
+    if len(years) != 1:
+        raise ValueError(
+            f"Event tracker title must contain exactly one year, such as "
+            f"'Spring 2027 Event Tracker'; got {title!r}"
+        )
+    return int(years[0])
+
+def parse_date(raw: str, year: int) -> date:
+    """Sheet DATE is MM/DD with no year; the year comes from the sheet's title."""
     return datetime.strptime(f"{year}/{raw.strip()}", "%Y/%m/%d").date()
 
 def to_utc(local_naive: datetime) -> datetime:
@@ -183,14 +181,14 @@ def get_event_type(raw_owner: str | None) -> str | None:
     return "eboard"
 
 
-def parse_row(row: dict, sheet_row: int) -> dict | None:
+def parse_row(row: dict, sheet_row: int, year: int) -> dict | None:
     name = " ".join((row.get(COLUMNS["name"]) or "").split())
     if not name:
         return None                               # blank/template row
     if name.lower() in EXCLUDED_EVENTS:
         return None                               # explicitly hidden from the calendar
 
-    day = parse_date(row[COLUMNS["date"]])        # bad date -> raises -> row skipped
+    day = parse_date(row[COLUMNS["date"]], year)  # bad date -> raises -> row skipped
     start_local = datetime.combine(day, parse_time(row.get(COLUMNS["start_time"])) or time(0, 0))
     end_t = parse_time(row.get(COLUMNS["end_time"]))
     end_local = datetime.combine(day, end_t) if end_t else None
@@ -208,26 +206,47 @@ def parse_row(row: dict, sheet_row: int) -> dict | None:
                        if r is not NO_MATCH],
     }
 
-def fetch_sheet_events() -> list[dict]:
+def _clean_header(header: str) -> str:
+    """Drop extra spaces and a trailing "?": the fall sheet says "COLLAB(S)?", spring "COLLAB(S)"."""
+    return " ".join(header.split()).rstrip("? ")
+
+
+def _check_columns(headers) -> None:
+    """Raise ValueError if a needed column is absent. parse_row reads most cells
+    with .get(), so a renamed column would otherwise just blank that field on
+    every event."""
+    missing = [column for column in COLUMNS.values() if column not in headers]
+    if missing:
+        raise ValueError(f"Event tracker sheet is missing required column(s): {', '.join(missing)}")
+
+
+def fetch_sheet_events() -> tuple[list[dict], set[int]]:
+    """Return the parsed events, plus the row numbers that could not be read."""
     ws = get_worksheet()
     if ws is None:
-        print("[event tracker dev mode] no creds — skipping sync")
-        return []
+        print("[event tracker dev mode] SHEET_ID not set — skipping sync")
+        return [], set()
+    year = year_from_title(ws.spreadsheet.title)   # outside the per-row try: must stop the sync
+    records = [{_clean_header(k): v for k, v in raw.items()} for raw in ws.get_all_records()]
+    if records:
+        _check_columns(records[0])
     rows = []
+    unreadable = set()
     # row 1 = headers, row 2 = sample/template row -> real events start at row 3.
     # get_all_records() already consumed row 1 as the header, and [1:] drops the
     # template, so enumerate's start=3 is what maps a list index back onto the
     # ACTUAL spreadsheet row number -- which is the sync's identity, so an
     # off-by-one here silently re-identifies every event.
-    for sheet_row, raw in enumerate(ws.get_all_records()[1:], start=3):
+    for sheet_row, raw in enumerate(records[1:], start=3):
         try:
-            parsed = parse_row(raw, sheet_row)
+            parsed = parse_row(raw, sheet_row, year)
         except Exception:
             logger.exception("Bad event row, skipping: %r", raw)   # per-row isolation
+            unreadable.add(sheet_row)
             continue
         if parsed:
             rows.append(parsed)
-    return rows
+    return rows, unreadable
 
 
 def _reconcile_hosts(session, event: Event, host_roles: list, committee_ids: dict) -> None:
@@ -283,11 +302,13 @@ def sync_events(session) -> tuple[int, int]:
 
       1. Upsert by (sheet_row, Central date).
       2. Sweep -- a sheet-sourced event whose pair is no longer in the sheet is
-         SOFT-deleted, never destroyed.
+         SOFT-deleted, never destroyed. A row that could not be read (a typo
+         in its date) is not a removed one, so its event is left as it was.
       3. Past events are frozen: an event that has already started is never
          modified and never swept. This is what protects attendance history,
-         and it is also why a stale SHEET_ID read in January is harmless -- every
-         row resolves to a frozen past event and the sync does nothing.
+         and it is also why a stale SHEET_ID read in January is harmless -- the
+         title still says last year, so every row resolves to a frozen past
+         event and the sync does nothing.
 
     Returns (created, updated); the sweep count goes to the log.
     """
@@ -298,7 +319,7 @@ def sync_events(session) -> tuple[int, int]:
     # rename in seed.py can't break this link.
     committee_ids = {c.chair_role: c.id for c in session.exec(select(Committee)).all()}
 
-    rows = fetch_sheet_events()
+    rows, unreadable = fetch_sheet_events()
     seen: set[tuple[int, date]] = set()
 
     for data in rows:
@@ -349,10 +370,9 @@ def sync_events(session) -> tuple[int, int]:
 
         _reconcile_hosts(session, event, host_roles, committee_ids)
 
-    # An empty pull means "unconfigured" or "the fetch failed" -- both return []
-    # -- so it must never be read as "the sheet is empty, hide everything".
+    # An empty pull can mean "unconfigured" or "no row was readable", so it must never be read as "the sheet is empty, hide everything".
     if rows:
-        swept = _sweep(session, seen, now)
+        swept = _sweep(session, seen, unreadable, now)
 
     session.commit()
     logger.info(
@@ -362,7 +382,7 @@ def sync_events(session) -> tuple[int, int]:
     return created, updated
 
 
-def _sweep(session, seen: set[tuple[int, date]], now: datetime) -> int:
+def _sweep(session, seen: set[tuple[int, date]], unreadable: set[int], now: datetime) -> int:
     """Soft-delete future sheet events whose row is no longer filled in.
 
     Scoped to future events by rule 3, and soft only: EventReminder,
@@ -382,7 +402,8 @@ def _sweep(session, seen: set[tuple[int, date]], now: datetime) -> int:
                 Event.start_time > now,
             )
         ).all()
-        if (e.sheet_row, local_date(e.start_time)) not in seen
+        if e.sheet_row not in unreadable
+        and (e.sheet_row, local_date(e.start_time)) not in seen
     ]
 
     for event in stale:

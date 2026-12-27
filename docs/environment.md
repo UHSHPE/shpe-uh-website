@@ -37,9 +37,10 @@ for each integration live in [integrations.md](integrations.md).
 | `SQUARE_ACCESS_TOKEN` | No | Square API access token for shop card payments. **Unset = dev mode:** checkout is simulated, no real charge | `EAAA...` |
 | `SQUARE_LOCATION_ID` | No | Location id of the Square account (same application as the token) | `L4X...` |
 | `SQUARE_ENVIRONMENT` | No | `sandbox` (default) or `production` — must match where the token was minted. Whitespace and case are ignored, as with `ENVIRONMENT`; anything unrecognized means sandbox | `sandbox` |
-| `CREDENTIALS` | No | Path to the Google **service-account** JSON key used to read the event-tracker sheet. **Unset = dev mode:** the daily sync is skipped and the calendar shows only what's already in the database | `/path/to/service-account.json` |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | No | The same service-account key as a single-line JSON string (`jq -c . key.json`), for hosts with no way to mount a file. Takes precedence over `CREDENTIALS` | `{"type":"service_account",...}` |
-| `SHEET_ID` | No | Id of the event-tracker spreadsheet (the long string in its URL) | `1AbC...xyz` |
+| `POINTS_OAUTH_CLIENT_ID` | No | OAuth client id for the shared chairs Google account, which reads the event-tracker sheet and the Forms points sheets. If any of the three is unset, the Forms import is skipped, and the event sync logs an error when `SHEET_ID` is set | `...apps.googleusercontent.com` |
+| `POINTS_OAUTH_CLIENT_SECRET` | No | OAuth client secret for the same account | — |
+| `POINTS_OAUTH_REFRESH_TOKEN` | No | Refresh token minted by `get_forms_refresh_token.py`. Keep it after the Forms import is retired; the event sync still needs it | — |
+| `SHEET_ID` | No | Id of the current semester's event-tracker spreadsheet (the long string in its URL). Its title must contain exactly one year. **Unset = the event sync is skipped** | `1AbC...xyz` |
 | `SLACK_URL` | No | Chapter Slack invite link. When set, a member who pays dues on the site and answered "no" to *In SHPE Slack* at signup gets the link in their receipt, and their `in_slack` flag flips once that email is away. **Unset = the receipt carries no invite** and nothing is flipped | `https://join.slack.com/t/shpeuh/shared_invite/zt-…` |
 | `DUES_TRACKER_CREDENTIALS` | No | Dedicated membership-sheet service-account key: a JSON file path locally or the JSON contents in a deployment secret | `secrets/dues-service-account.json` |
 | `DUES_SHEET_ID` | No | Id of the membership spreadsheet; dues imports are disabled unless this and `DUES_TRACKER_CREDENTIALS` are set | `1AbC...xyz` |

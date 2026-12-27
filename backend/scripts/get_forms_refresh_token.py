@@ -1,6 +1,6 @@
-"""One-time helper: mint the OAuth refresh token for the Forms points import.
+"""One-time helper: mint the OAuth refresh token for the event sync and Forms points import.
 
-The backend reads the points index Sheet and each committee's Google Form
+The backend reads the event tracker, the points index Sheet and each committee's Google Form
 as the shared chairs account, via OAuth, with read-only scopes only.
 
 Setup (once):

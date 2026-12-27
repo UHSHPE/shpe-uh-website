@@ -17,7 +17,6 @@ from services.event_tracker_services import (
     COLUMNS,
     COMMITTEE_ROLES,
     EBOARD,
-    SHEET_TZ,
     local_date,
     get_event_type,
     parse_date,
@@ -25,7 +24,10 @@ from services.event_tracker_services import (
     parse_time,
     resolve_committee,
     to_utc,
+    year_from_title,
 )
+
+YEAR = 2027
 
 
 # --- helpers ---
@@ -33,7 +35,7 @@ from services.event_tracker_services import (
 def parse(row, sheet_row=7):
     """parse_row with a stand-in sheet row number. These tests are about field
     mapping; identity (the row number) is exercised in test_event_sync.py."""
-    return parse_row(row, sheet_row)
+    return parse_row(row, sheet_row, YEAR)
 
 
 def sheet_row(**overrides):
@@ -73,23 +75,36 @@ def test_parse_time(raw, expected):
     assert parse_time(raw) == expected
 
 
+# --- year_from_title ---
+
+@pytest.mark.parametrize("title, year", [
+    ("Fall 2026 Event Tracker", 2026),
+    ("Spring 2027 Event Tracker", 2027),
+    ("Copy of Spring2027 Event Tracker", 2027),
+])
+def test_year_from_title(title, year):
+    assert year_from_title(title) == year
+
+@pytest.mark.parametrize("title", ["Event Tracker", "", "2026-2027 Event Tracker", "Tracker 120270"])
+def test_year_from_title_rejects_a_missing_or_ambiguous_year(title):
+    with pytest.raises(ValueError):
+        year_from_title(title)
+
+
 # --- parse_date ---
 
 @pytest.mark.parametrize("raw", ["08/05", "  08/05", "08/05  ", "  08/05  "])
-def test_parse_date_uses_the_current_central_year(raw):
-    # Never hardcode a year -- the sheet's DATE column has no year, so
-    # parse_date always assumes "this year" (Central time). Also covers
-    # leading/trailing whitespace tolerance in the same parametrize.
-    year = datetime.now(SHEET_TZ).year
-    assert parse_date(raw) == date(year, 8, 5)
+def test_parse_date_uses_the_given_year(raw):
+    # Also covers leading/trailing whitespace tolerance.
+    assert parse_date(raw, YEAR) == date(YEAR, 8, 5)
 
 def test_parse_date_invalid_date_raises():
     with pytest.raises(ValueError):
-        parse_date("13/45")
+        parse_date("13/45", YEAR)
 
 def test_parse_date_blank_raises():
     with pytest.raises(ValueError):
-        parse_date("")
+        parse_date("", YEAR)
 
 
 # --- local_date ---
@@ -105,14 +120,12 @@ def test_local_date_is_the_central_day_not_the_utc_one():
 
 def test_local_date_round_trips_parse_rows_start_time():
     parsed = parse(sheet_row(date="08/05", start_time="6:00 PM"))
-    year = datetime.now(SHEET_TZ).year
-    assert local_date(parsed["start_time"]) == date(year, 8, 5)
+    assert local_date(parsed["start_time"]) == date(YEAR, 8, 5)
 
 
 # --- parse_row ---
 
 def test_parse_row_happy_path_maps_every_field():
-    year = datetime.now(SHEET_TZ).year
     row = sheet_row(
         name="GBM 1",
         date="08/05",
@@ -132,8 +145,8 @@ def test_parse_row_happy_path_maps_every_field():
     assert parsed["title"] == "GBM 1"
     assert parsed["description"] == "Come hang out with SHPE!"
     assert parsed["location"] == "PGH 232"
-    assert parsed["start_time"] == to_utc(datetime(year, 8, 5, 18, 0))
-    assert parsed["end_time"] == to_utc(datetime(year, 8, 5, 19, 0))
+    assert parsed["start_time"] == to_utc(datetime(YEAR, 8, 5, 18, 0))
+    assert parsed["end_time"] == to_utc(datetime(YEAR, 8, 5, 19, 0))
     # owners defaults to a Marketing Chair value and collab(s) to blank --
     # see sheet_row().
     assert parsed["event_type"] == "marketing"
@@ -148,16 +161,14 @@ def test_parse_row_whitespace_only_name_returns_none():
 def test_parse_row_missing_start_time_defaults_to_local_midnight():
     row = sheet_row()
     del row[COLUMNS["start_time"]]
-    year = datetime.now(SHEET_TZ).year
 
     parsed = parse(row)
 
-    assert parsed["start_time"] == to_utc(datetime(year, 8, 5, 0, 0))
+    assert parsed["start_time"] == to_utc(datetime(YEAR, 8, 5, 0, 0))
 
 def test_parse_row_all_day_start_defaults_to_local_midnight():
-    year = datetime.now(SHEET_TZ).year
     parsed = parse(sheet_row(start_time="All Day"))
-    assert parsed["start_time"] == to_utc(datetime(year, 8, 5, 0, 0))
+    assert parsed["start_time"] == to_utc(datetime(YEAR, 8, 5, 0, 0))
 
 def test_parse_row_blank_end_time_is_none():
     parsed = parse(sheet_row(end_time=""))
@@ -173,16 +184,14 @@ def test_parse_row_title_whitespace_is_collapsed():
 def test_august_event_converts_cdt_to_utc_same_day():
     """August is Central Daylight Time (UTC-5): 6:00 PM local -> 23:00 UTC
     the SAME day."""
-    year = datetime.now(SHEET_TZ).year
     parsed = parse(sheet_row(date="08/05", start_time="6:00 PM"))
-    assert parsed["start_time"] == datetime(year, 8, 5, 23, 0)
+    assert parsed["start_time"] == datetime(YEAR, 8, 5, 23, 0)
 
 def test_january_event_converts_cst_to_utc_next_day():
     """January is Central Standard Time (UTC-6): 6:00 PM local -> 00:00 UTC
     the NEXT day."""
-    year = datetime.now(SHEET_TZ).year
     parsed = parse(sheet_row(date="01/15", start_time="6:00 PM"))
-    assert parsed["start_time"] == datetime(year, 1, 16, 0, 0)
+    assert parsed["start_time"] == datetime(YEAR, 1, 16, 0, 0)
 
 
 # --- excluded events ---
@@ -380,6 +389,13 @@ def test_singular_wellness_athletic_resolves_like_the_plural():
     assert get_event_type(both) == "athletic"
     assert get_event_type("Wellness & Athletics") == "athletic"
     assert resolve_committee("Wellness & Athletic") is Role.athletic_chair
+
+
+def test_spring_2027_athletic_and_wellness_owner_resolves():
+    """The Spring 2027 OWNER(S) dropdown swapped the two words."""
+    owner = "Athletic & Wellness - Smiley Trenton | Ean Plasencia"
+    assert get_event_type(owner) == "athletic"
+    assert resolve_committee(owner) is Role.athletic_chair
 
 
 def test_chair_names_joined_by_a_pipe_are_still_stripped():

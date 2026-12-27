@@ -79,27 +79,35 @@ def disable_drive_sync(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
-# Event tracker sync reads CREDENTIALS / SHEET_ID env vars at call time —
-# clear them so tests are always in dev-mode no-op and never hit the real
+# Event tracker sync reads SHEET_ID at call time —
+# clear it so tests are always in dev-mode no-op and never hit the real
 # Google Sheet, no matter what the developer's backend/.env contains.
 @pytest.fixture(autouse=True)
 def disable_event_tracker_sync(monkeypatch):
-    # GOOGLE_SERVICE_ACCOUNT_JSON belongs here too: it is the deployment form
-    # of the same credential, so leaving it set would let a developer's real
-    # Sheets key reach the live API from a test run.
-    for var in ("CREDENTIALS", "SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_JSON"):
+    # Import main first, or its load_dotenv() would re-leak SHEET_ID after this.
+    import main  # noqa: F401
+
+    monkeypatch.delenv("SHEET_ID", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def disable_google_oauth(monkeypatch):
+    """Keep tests from logging in to Google as the chairs account, which the
+    event sync and the Forms import share."""
+    import main  # noqa: F401 -- before clearing, as in disable_event_tracker_sync
+
+    for var in ("POINTS_OAUTH_CLIENT_ID", "POINTS_OAUTH_CLIENT_SECRET", "POINTS_OAUTH_REFRESH_TOKEN"):
         monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture(autouse=True)
 def disable_forms_import(monkeypatch):
-    """Keep tests from reading the live points sheet as the chairs account."""
+    """Keep tests from reading the live points sheet."""
     # Import main first: autouse fixtures run alphabetically, so the first
     # `import main` (disable_square_payments) would otherwise re-leak .env after this.
     import main  # noqa: F401
 
-    for var in ("POINTS_OAUTH_CLIENT_ID", "POINTS_OAUTH_CLIENT_SECRET", "POINTS_OAUTH_REFRESH_TOKEN", "POINTS_SHEET_ID"):
-        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("POINTS_SHEET_ID", raising=False)
 
 
 @pytest.fixture(autouse=True)

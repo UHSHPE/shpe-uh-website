@@ -12,8 +12,8 @@ local no-op rather than failing. The variables themselves are listed in
 | [Event tracker sheet](#event-tracker-sheet-sync) | Daily sync skipped; calendar shows only what's in the database | Recommended |
 | [Membership dues import](#membership-sheet-dues-import) | Dues import disabled | Recommended |
 
-The two Google integrations use **different kinds of credentials and are not interchangeable** —
-see [Why two different Google credentials](#why-two-different-google-credentials) at the bottom
+The Google integrations use **different kinds of credentials and are not interchangeable** —
+see [Why two different kinds of Google credentials](#why-two-different-kinds-of-google-credentials) at the bottom
 before you try to fix one by copying the other's setup.
 
 ## Square shop payments
@@ -83,29 +83,33 @@ When configured, the backend reads the chapter's event-tracker spreadsheet once 
 >
 > **Events that have already started are never changed.** Editing or clearing a past row does nothing — that's what keeps check-in rosters and awarded points intact.
 
-> Unlike the Drive resume sync above, a **service account is the right choice here** — it only needs read access to a sheet you share with it, so the personal-Drive storage limitation doesn't apply.
+The backend reads the sheet as the **shared chairs Google account**, using the same OAuth login as the Forms points import (`services/google_oauth.py`). Any tracker that account can open works, with nothing to share or set up per semester.
 
-1. In [Google Cloud Console](https://console.cloud.google.com), create (or pick) a project and enable the **Google Sheets API**.
-2. **APIs & Services → Credentials → Create Credentials → Service account** — create one, then open it, go to **Keys → Add key → Create new key → JSON**, and download the file.
-3. Open the downloaded JSON and copy the `client_email` value (ends in `.iam.gserviceaccount.com`).
-4. In the event-tracker spreadsheet, click **Share** and give that address **Viewer** access.
-5. Move the JSON into `backend/secrets/` (create the folder if it isn't there — it's gitignored, so the key never reaches version control).
-6. Set `CREDENTIALS` and `SHEET_ID` in `backend/.env`, then restart the backend. `SHEET_ID` is the long string in the sheet's URL (`docs.google.com/spreadsheets/d/<SHEET_ID>/edit`):
+1. If the `POINTS_OAUTH_*` values aren't set yet, follow the steps at the top of `backend/scripts/get_forms_refresh_token.py` and sign in as the shared chairs account.
+2. Set these in `backend/.env`, then restart the backend. `SHEET_ID` is the long string in the sheet's URL (`docs.google.com/spreadsheets/d/<SHEET_ID>/edit`):
 
    ```
-   CREDENTIALS=secrets/your-service-account.json
+   POINTS_OAUTH_CLIENT_ID=<client id>
+   POINTS_OAUTH_CLIENT_SECRET=<client secret>
+   POINTS_OAUTH_REFRESH_TOKEN=<refresh token>
    SHEET_ID=<id from the sheet URL>
    ```
 
-> `CREDENTIALS` is resolved relative to the working directory, so a `secrets/...` path assumes the backend was started from `backend/` (as in `cd backend && python main.py`). Use an absolute path if you launch it from somewhere else.
+> **Keep this login after the Forms import is retired.** Removing the `POINTS_OAUTH_*` values, or revoking the account's access, also stops the event sync.
 
-> Keep the service-account JSON out of version control — treat it like a password. `backend/secrets/` and `backend/.env` are both already gitignored.
+### Switching to a new semester's sheet
 
-> **Each semester has its own tracker sheet.** Dates in the sheet are `MM/DD` with no year, so the sync assumes the current year — which is correct as long as `SHEET_ID` points at the sheet for the semester you're in. **Switch `SHEET_ID` to the spring sheet before January 1.** If the fall sheet is still configured when the year rolls over, its rows all read as past events and are simply left alone, so nothing breaks — but the spring events won't appear until you switch.
+Each semester has its own tracker. To switch, change `SHEET_ID` and restart the backend; the sync runs at startup, so the new events appear right away. Before switching, check that:
 
-**Sheet format:** row 1 holds the column headers (`DATE`, `EVENT NAME`, `DESCRIPTION`, `LOCATION`, `START TIME`, `END TIME`, `OWNER(S)`, `COLLAB(S)?`), row 2 is a template/sample row that's always skipped, and real events start on row 3. `DATE` is `MM/DD` and times accept either 12-hour (`6:00 PM`) or 24-hour (`18:00`) formats — blank, `All Day`, or `TBD` times place the event at midnight. A row with no event name is ignored, and a row with an unreadable date is skipped without affecting the others.
+- **The spreadsheet's title contains exactly one year**, such as `Spring 2027 Event Tracker`. Dates in the sheet are `MM/DD`, so the title is where the year comes from. With no year, or more than one, the sync stops, logs an error, and leaves the calendar alone. **Check this before changing `SHEET_ID`:** a copied sheet that still has last semester's title files its events under the wrong year. If they land in the past, correcting the title later adds the right events but doesn't remove the wrong ones, which then have to be deleted from the database by hand.
+- **The tracker is the first tab.**
+- **The old semester is over.** Any of its events that haven't started yet are hidden from the calendar, because they aren't in the new sheet. Past events stay.
 
-`OWNER(S)` and `COLLAB(S)?` are dropdowns, and they decide which committee an event is filed under. `OWNER(S)` is either `<Committee> Chair - <name>` or an E-Board position; `COLLAB(S)?` optionally names one more committee co-hosting the event, or an outside organization, which is ignored. Both are matched against the sheet's own spelling of each committee name, so **adding a new option to either dropdown needs a matching entry in `COMMITTEE_ROLES`** (`backend/services/event_tracker_services.py`) — otherwise the event is quietly filed under the E-Board instead.
+You can switch before or after January 1. An old sheet left connected is harmless: its events keep their original year and are left alone as past events.
+
+**Sheet format:** row 1 holds the column headers (`DATE`, `EVENT NAME`, `DESCRIPTION`, `LOCATION`, `START TIME`, `END TIME`, `OWNER(S)`, `COLLAB(S)`), row 2 is a template/sample row that's always skipped, and real events start on row 3. Extra spaces and a trailing `?` in a header are ignored, but if any of these columns is missing the sync stops and leaves the calendar alone. `DATE` is `MM/DD` and times accept either 12-hour (`6:00 PM`) or 24-hour (`18:00`) formats — blank, `All Day`, or `TBD` times place the event at midnight. A row with no event name is ignored, and a row with an unreadable date is skipped (if its event is already on the calendar, the event stays as it was until the date is fixed).
+
+`OWNER(S)` and `COLLAB(S)` are dropdowns, and they decide which committee an event is filed under. `OWNER(S)` is either `<Committee> Chair - <name>` or an E-Board position; `COLLAB(S)` optionally names one more committee co-hosting the event, or an outside organization, which is ignored. Both are matched against the sheet's own spelling of each committee name, so **adding a new option to either dropdown needs a matching entry in `COMMITTEE_ROLES`** (`backend/services/event_tracker_services.py`) — otherwise the event is quietly filed under the E-Board instead.
 
 
 ## Membership-sheet dues import
@@ -124,16 +128,15 @@ Presidents and vice presidents can trigger `POST /admin/dues/sync`. Success retu
 Apply the database migration with `alembic upgrade head` before starting the updated backend. Tests mock Google access and run against the separate `shpe_test` database.
 
 
-## Why two different Google credentials
+## Why two different kinds of Google credentials
 
-Drive resume sync and the event-tracker sheet both talk to Google, but they authenticate in
-different ways, and copying one's setup onto the other will not work:
+- **Drive resume uploads** (`services/drive_services.py`) use an **OAuth refresh token**
+  (`GDRIVE_OAUTH_*`). A service account has no storage quota of its own, so uploading into a
+  personal My Drive folder fails with a 403 `storageQuotaExceeded`.
+- **The event-tracker sheet and the Forms points import** (`services/google_oauth.py`) share a
+  different, read-only **OAuth refresh token** (`POINTS_OAUTH_*`) for the shared chairs account,
+  which can already open those sheets.
+- **The membership dues import** (`services/dues_import_services.py`) uses a **service account**
+  (`DUES_TRACKER_CREDENTIALS`) that the membership sheet is shared with.
 
-- **Drive resume uploads** (`services/drive_services.py`) use **OAuth refresh-token**
-  credentials. A service account has no storage quota of its own, so uploading into a personal
-  My Drive folder fails with a 403 `storageQuotaExceeded`.
-- **The event-tracker sheet** (`services/event_tracker_services.py`) uses a **service account**,
-  which is correct — reading a shared sheet creates no files, so the quota limit never applies.
-
-The membership dues import also uses a service account, for the same reason, with its own
-dedicated key (`DUES_TRACKER_CREDENTIALS`) rather than sharing the event tracker's.
+They aren't interchangeable.
