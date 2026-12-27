@@ -1,10 +1,14 @@
 name: CI
 
+# Runs when a PR is opened and on every new commit pushed to it.
 on:
-  push:
-    branches: [main, dev]
   pull_request:
     branches: [main, dev]
+
+# A new commit on a PR cancels that PR's older, now outdated run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -38,6 +42,14 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       # requirements-dev.txt pulls in requirements.txt via -r
       - run: pip install -r requirements-dev.txt
+      # The tests build tables from the models, so they never touch migrations.
+      # Uses the container's empty default database, not the tests' shpe_test.
+      - name: Check migrations
+        env:
+          DATABASE_URL: postgresql+psycopg://shpe:shpe_dev_password@localhost:5433/postgres
+        run: |
+          alembic upgrade head
+          alembic check
       - run: pytest tests/
 
   frontend:
