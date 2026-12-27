@@ -26,7 +26,7 @@ from models.dues_import import ImportedDues
 from models.shop.order import Order
 from services.dependencies import get_optional_user
 from models.user.user_schemas import UserCreate
-from reset_dues import reset_dues
+from scripts.reset_dues import reset_dues
 from services.dues_import_services import sync_dues
 from services.shop_services import current_dues_period_start
 from services.user_services import create_user

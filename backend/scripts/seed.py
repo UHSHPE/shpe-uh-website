@@ -423,7 +423,7 @@ def seed_events(s: Session):
     Guarded like every other seeder: without this check each seed.py run added
     another copy of all three (a top-up run for new accounts had piled up 15).
 
-    The guard is on the titles THIS seeder owns, per CLAUDE.md's seeder rule.
+    The guard is on the titles THIS seeder owns.
     It used to proxy that with `source_row_id IS NULL`, but that column is gone
     — identity is now the sheet row number, and `sheet_row IS NULL` is a
     strictly wider set (it also matches past sheet events, which the migration

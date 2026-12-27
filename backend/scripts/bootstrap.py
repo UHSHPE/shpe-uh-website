@@ -19,9 +19,9 @@ user, you want a different script with a different set of guarantees.
 
 Usage
 -----
-    python bootstrap.py
-    python bootstrap.py --president first.last@cougarnet.uh.edu
-    python bootstrap.py --president <email> --vpe <email> --vpi <email>
+    python -m scripts.bootstrap
+    python -m scripts.bootstrap --president first.last@cougarnet.uh.edu
+    python -m scripts.bootstrap --president <email> --vpe <email> --vpi <email>
 
 Structure creation always runs (it's idempotent); promotions are opt-in.
 On Railway prefer `railway ssh` over `railway run`, so this executes inside the

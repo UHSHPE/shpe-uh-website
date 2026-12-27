@@ -54,7 +54,7 @@ docker compose exec db psql -U shpe -d shpe -c 'SELECT id, resume_drive_file_id 
 1. In [Google Cloud Console](https://console.cloud.google.com), create (or pick) a project and enable the **Google Drive API**.
 2. **APIs & Services → OAuth consent screen** — configure it and set Publishing status to **In production** (refresh tokens minted while in "Testing" expire after 7 days).
 3. **APIs & Services → Credentials → Create Credentials → OAuth client ID → Desktop app** — copy the client id and secret.
-4. From `backend/`, run `.venv/bin/python get_drive_refresh_token.py <client_id> <client_secret> [folder name]` (folder name defaults to "SHPE Resume Book") — a browser opens; sign in with your Google account and approve. The script mints the refresh token and creates (or reuses) the resume folder.
+4. From `backend/`, run `.venv/bin/python -m scripts.get_drive_refresh_token <client_id> <client_secret> [folder name]` (folder name defaults to "SHPE Resume Book") — a browser opens; sign in with your Google account and approve. The script mints the refresh token and creates (or reuses) the resume folder.
 5. Paste the four printed `GDRIVE_*` lines into `backend/.env` and restart the backend.
 
 **If resumes stop appearing in Drive**, the refresh token has almost certainly expired — the usual cause is step 2 being skipped, since tokens minted while the consent screen is in "Testing" die after 7 days. Sync is best-effort by design (uploads still succeed locally; the failure only goes to the server log), so it fails quietly. Confirm it from `backend/`:

@@ -44,7 +44,7 @@ It links **roles rather than people**: "Academic Chair reports to Treasurer" kee
 The chapter's current chart is preloaded from `backend/chapter_data.py` (`DEFAULT_REPORTS`), by `seed.py` locally and `bootstrap.py` in production: the New Member Representative, Treasurer, and Regional Representative report to the VP External; the Communications Director, Secretary, and Director of Internal Affairs report to the VP Internal; and all 14 chairs sit beneath those officers. Both **skip the structure entirely once any link exists**, so re-running either never overwrites changes made on the Structure tab. To reload the chart from the file, clear it first:
 
 ```bash
-docker compose exec db psql -U shpe -d shpe -c "DELETE FROM rolereport;" && python backend/seed.py
+docker compose exec db psql -U shpe -d shpe -c "DELETE FROM rolereport;" && (cd backend && python -m scripts.seed)
 ```
 
 > The structure is organizational only. Being listed as someone's supervisor grants **no** extra permissions — role assignment stays with the president and VPs.

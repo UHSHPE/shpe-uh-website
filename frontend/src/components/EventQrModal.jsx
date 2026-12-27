@@ -23,7 +23,7 @@ function fileSlug(title) {
 // QR modal for a hosted event — Sign in / Sign out segmented control (left
 // out for committee meetings, which have no sign-out code), the
 // QR itself (encoding a URL to our own site so the member's native camera
-// opens it — no in-app scanner, see CLAUDE.md "QR attendance & points"),
+// opens it — no in-app scanner),
 // and a live scan counter polled every 5s. Escape-to-close, role="dialog",
 // and focus-on-open borrowed from components/ConfirmDialog.jsx, which
 // already solved these. Scrim uses the design handoff's navy value

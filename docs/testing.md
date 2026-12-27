@@ -19,7 +19,7 @@ Run a single area or a single test while you work:
 ```bash
 python -m pytest tests/shop_tests/           # one area
 python -m pytest tests/gallery_tests/        # gallery batches, weekly limits, review, points, and deletion
-python -m pytest tests/shop_tests/test_orders.py::test_declined_card -v
+python -m pytest tests/shop_tests/test_square_payments.py::test_declined_card_returns_402_and_no_order -v
 ```
 
 > You do **not** need to run migrations against `shpe_test`. The suite builds its schema directly

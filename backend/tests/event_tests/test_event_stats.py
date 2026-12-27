@@ -15,7 +15,7 @@ from tests.event_tests.conftest import link_host, make_committee
 
 def attendee(session, n, **overrides):
     """A distinct member. personal_email and psid are unique too, so all
-    three have to vary -- see CLAUDE.md's "What NOT to do"."""
+    three have to vary."""
     fields = dict(
         cougarnet_email=f"m{n}@cougarnet.uh.edu",
         personal_email=f"m{n}@gmail.com",

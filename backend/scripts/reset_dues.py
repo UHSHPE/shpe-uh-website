@@ -8,7 +8,7 @@ running it late leaves members showing as paid until it does run.
 Deliberately not guarded by assert_local_database(): unlike seed.py, this is
 meant to run against production.
 
-    python reset_dues.py
+    python -m scripts.reset_dues
 """
 
 from sqlmodel import Session, select, update

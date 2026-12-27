@@ -226,9 +226,8 @@ class AdminMemberDetailOut(AdminMemberOut):
     about what a SIGNUP must supply, not about what an existing account
     happens to have. Reusing them would make this endpoint 500 on response
     validation for any account whose child rows are missing — the same trap
-    /me already has (see CLAUDE.md's note on UserOut and bare make_user
-    fixtures), and an admin directory is exactly where the odd incomplete
-    account shows up.
+    /me already has, and an admin directory is exactly where the odd
+    incomplete account shows up.
     """
     birthday: date
     gender: Gender

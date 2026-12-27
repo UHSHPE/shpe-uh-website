@@ -104,7 +104,7 @@ alembic upgrade head
 
 # Seed the database with committees, chairs, and test data.
 # Safe to re-run: every seeder skips what already exists.
-python seed.py
+python -m scripts.seed
 
 # Start the development server
 python main.py
@@ -146,7 +146,7 @@ npm run dev
 | `SECRET_KEY` error on startup | No `backend/.env` | Re-run the `echo` block in step 3 |
 | Frontend loads but every data page is empty | Backend isn't running, or `VITE_API_URL` has no `http://` | Start the backend; the scheme is **required** |
 | Stale or broken data right after a reseed | Backend is holding pooled connections from before the wipe | Restart the backend |
-| Committees or events missing entirely | Database was wiped without reseeding | `python seed.py` |
+| Committees or events missing entirely | Database was wiped without reseeding | `python -m scripts.seed` |
 
 ## Contributing
 

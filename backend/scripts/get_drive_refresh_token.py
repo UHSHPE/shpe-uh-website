@@ -14,7 +14,7 @@ Setup (once):
   2. APIs & Services -> Credentials -> Create Credentials -> OAuth client ID
      -> Application type: Desktop app. Copy the client id and secret.
   3. Run (from backend/):
-       .venv/bin/python get_drive_refresh_token.py <client_id> <client_secret> [folder name]
+       .venv/bin/python -m scripts.get_drive_refresh_token <client_id> <client_secret> [folder name]
      (folder name defaults to "SHPE Resume Book")
   4. A browser opens — sign in with your Google account and approve.
   5. Paste the four printed lines into backend/.env and restart the backend.

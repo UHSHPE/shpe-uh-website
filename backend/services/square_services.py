@@ -40,7 +40,7 @@ class ChargeResult(NamedTuple):
 # per-code signal. POST /shop/orders is anonymous by design, so a map that
 # distinguished "card number is invalid" from "CVC didn't match" from "ZIP
 # didn't match" let anyone sort a stolen-card list against the chapter's live
-# merchant account — see the F4 note in CLAUDE.md before changing this.
+# merchant account.
 #
 # Anything outside this set is our problem rather than the card's (a Square
 # outage, an UNAUTHORIZED token) and gets _GENERIC_MESSAGE plus a traceback.
