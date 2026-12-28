@@ -1,5 +1,5 @@
 /* eslint-disable no-unused-vars */
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 
 const EASE = [0.22, 1, 0.36, 1];
 
@@ -8,7 +8,7 @@ export function AttendanceShell({ flat, children }) {
     <div
       style={{
         minHeight: "100dvh",
-        background: flat ? "#003A70" : "var(--gradient-navy)",
+        background: flat ? "var(--shpe-blue)" : "var(--gradient-navy)",
         color: "#fff",
         display: "flex",
         flexDirection: "column",
@@ -31,9 +31,11 @@ export function AttendanceShell({ flat, children }) {
 }
 
 export function Reveal({ delay = 0, children, style }) {
+  // Reduced motion: keep the fade (it marks the new screen), drop the slide.
+  const reduce = useReducedMotion();
   return (
     <motion.div
-      initial={{ opacity: 0, y: 16 }}
+      initial={{ opacity: 0, y: reduce ? 0 : 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay, ease: EASE }}
       style={style}

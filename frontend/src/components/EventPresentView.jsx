@@ -33,6 +33,10 @@ export default function EventPresentView({ event, mode, url, count, onExit }) {
         position: "fixed",
         inset: 0,
         zIndex: 3500,
+        // Safety net for short screens (iPhone Safari can't truly go
+        // fullscreen, so its toolbars eat height) — never trap the QR below
+        // the fold.
+        overflowY: "auto",
         background: "var(--gradient-navy)",
         color: "#fff",
         display: "flex",
@@ -40,7 +44,7 @@ export default function EventPresentView({ event, mode, url, count, onExit }) {
         fontFamily: "var(--font-body)",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "28px 48px", flexWrap: "wrap", gap: "14px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "28px clamp(16px, 5vw, 48px)", flexWrap: "wrap", gap: "14px" }}>
         <img src={shpeHorizontalWhite} alt="SHPE UH" style={{ height: "30px" }} />
         <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
           <span
@@ -77,21 +81,23 @@ export default function EventPresentView({ event, mode, url, count, onExit }) {
         </div>
       </div>
 
-      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: "56px", padding: "0 64px 40px", flexWrap: "wrap" }}>
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: "56px", padding: "0 clamp(16px, 5vw, 64px) 40px", flexWrap: "wrap" }}>
         <div style={{ maxWidth: "480px" }}>
           <p style={{ margin: "0 0 16px", fontSize: "13px", fontWeight: 800, letterSpacing: ".16em", textTransform: "uppercase", color: "rgba(255,255,255,.7)" }}>
             {eyebrow}
           </p>
           <h1 style={{ margin: "0 0 18px", fontSize: "46px", fontWeight: 800, lineHeight: 1.08, letterSpacing: "-.02em" }}>{event.title}</h1>
           <p style={{ margin: 0, fontSize: "20px", fontWeight: 500, color: "rgba(255,255,255,.85)" }}>
-            🕒 {formatEventTime(event.start_time, event.end_time)}
+            <span aria-hidden="true">🕒</span> {formatEventTime(event.start_time, event.end_time)}
           </p>
           {event.location && (
-            <p style={{ margin: "6px 0 0", fontSize: "20px", fontWeight: 500, color: "rgba(255,255,255,.85)" }}>📍 {event.location}</p>
+            <p style={{ margin: "6px 0 0", fontSize: "20px", fontWeight: 500, color: "rgba(255,255,255,.85)" }}><span aria-hidden="true">📍</span> {event.location}</p>
           )}
         </div>
-        <div style={{ background: "#fff", borderRadius: "20px", padding: "28px" }}>
-          <QRCodeSVG value={url} size={320} fgColor="#001F5B" bgColor="#ffffff" level="M" />
+        <div style={{ background: "#fff", borderRadius: "20px", padding: "clamp(14px, 4vw, 28px)" }}>
+          {/* 320px on laptops/projectors; on phones, whichever is smaller of
+              70% of the width or 55% of the visible height. */}
+          <QRCodeSVG value={url} size={320} fgColor="#001F5B" bgColor="#ffffff" level="M" style={{ display: "block", width: "min(320px, 70vw, 55dvh)", height: "auto" }} />
         </div>
       </div>
     </div>

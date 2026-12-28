@@ -8,7 +8,7 @@ import itertools
 import pytest
 from sqlmodel import select
 
-import bootstrap
+from scripts import bootstrap
 from chapter_data import COMMITTEE_ROSTER, DEFAULT_REPORTS, DUES_PRODUCT, EBOARD_COMMITTEES
 from models.committee import Committee, CommitteeMembership
 from models.role_report import RoleReport

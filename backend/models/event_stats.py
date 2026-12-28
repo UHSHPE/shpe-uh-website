@@ -26,7 +26,7 @@ class EventStatsOut(SQLModel):
     still_signed_in: int
     guests_brought: int
     total_points_awarded: int
-    average_minutes: int | None       # None when nobody scanned out
+    average_minutes: int | None       # None when nobody scanned in, then out
     first_time_attendees: int
     returning_attendees: int
     national_members: int

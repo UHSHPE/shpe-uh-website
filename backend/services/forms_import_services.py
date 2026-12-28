@@ -25,6 +25,7 @@ from sqlmodel import Session, select
 
 from models.form_point_award import FormPointAward, FormsImportResult
 from models.user.user import User
+from services import google_oauth
 from services.event_tracker_services import get_event_type
 from services.points import POINT_VALUES, sign_in_points
 from services.time_services import utcnow
@@ -33,14 +34,6 @@ from validators.email import normalize_email
 logger = logging.getLogger(__name__)
 _import_lock = Lock()
 
-SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
-_TOKEN_URI = "https://oauth2.googleapis.com/token"
-_ENV_VARS = (
-    "POINTS_OAUTH_CLIENT_ID",
-    "POINTS_OAUTH_CLIENT_SECRET",
-    "POINTS_OAUTH_REFRESH_TOKEN",
-    "POINTS_SHEET_ID",
-)
 INDEX_TAB = "Sign in/out"
 _INDEX_HEADERS = {
     "event_name": "event name",
@@ -247,31 +240,12 @@ def parse_responses(values: list[list[str]]) -> list[FormResponse]:
 # --- fetching ---
 
 def is_configured() -> bool:
-    return all(os.getenv(name, "").strip() for name in _ENV_VARS)
+    return google_oauth.is_configured() and bool(os.getenv("POINTS_SHEET_ID", "").strip())
 
 
 def get_client() -> gspread.Client | None:
-    """gspread client acting as the shared chairs account, or None when unconfigured.
-
-    OAuth refresh-token credentials, not a service account: the response sheets
-    belong to the chairs account and are not shared with any service account.
-    """
-    if not is_configured():
-        return None
-    from google.oauth2.credentials import Credentials
-
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["POINTS_OAUTH_REFRESH_TOKEN"].strip(),
-        client_id=os.environ["POINTS_OAUTH_CLIENT_ID"].strip(),
-        client_secret=os.environ["POINTS_OAUTH_CLIENT_SECRET"].strip(),
-        token_uri=_TOKEN_URI,
-        scopes=SCOPES,
-    )
-    # Backoff: one pass reads ~2 requests per response tab, past the 60/min read quota.
-    client = gspread.authorize(creds, http_client=gspread.BackOffHTTPClient)
-    client.set_timeout(30)
-    return client
+    """gspread client acting as the shared chairs account, or None when unconfigured."""
+    return google_oauth.get_client() if is_configured() else None
 
 
 def fetch_index_rows(client: gspread.Client) -> list[IndexRow]:

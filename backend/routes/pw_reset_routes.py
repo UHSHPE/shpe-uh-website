@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import field_validator
 from services import hibp_services
 from services.dependencies import SessionDependencies
-from services.rate_limit import limiter, PASSWORD_RESET_LIMIT
+from services.rate_limit import limiter, PASSWORD_RESET_LIMIT, record_reset, reset_budget_exhausted
 from validators.email import normalize_email
 from services.user_services import get_user_by_email, get_user_by_user_id
 from services.pw_reset_services import generate_reset_token, hash_reset_token
@@ -42,7 +42,9 @@ async def request_password_reset(request: Request, req: PasswordResetRequest, se
     email = normalize_email(req.email)
     member = get_user_by_email(session, email)
 
-    if member:
+    # Checked before retiring tokens, so spamming resets can't kill a member's last link.
+    if member and not reset_budget_exhausted(member.id):
+        record_reset(member.id)
         # Only the newest token may be redeemed — retire any still-active ones
         active_tokens = session.exec(
             select(PasswordResetToken)
@@ -106,6 +108,9 @@ async def confirm_password_reset(req: PasswordResetConfirm, session: SessionDepe
 
     member.hashed_password = get_password_hash(req.new_password)
     member.password_changed_at = utcnow()
+    # The reset link proved who they are, so a login lockout no longer applies.
+    member.failed_login_count = 0
+    member.locked_until = None
     db_token.used_at = utcnow()
     session.add(member)
     session.add(db_token)

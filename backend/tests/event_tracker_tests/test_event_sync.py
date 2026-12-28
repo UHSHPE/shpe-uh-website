@@ -8,7 +8,7 @@
 #     exercise DB reconciliation and don't re-test parsing.
 #
 # No test here ever reaches the network: the autouse disable_event_tracker_sync
-# fixture in tests/conftest.py clears CREDENTIALS/SHEET_ID for every test.
+# fixture in tests/conftest.py clears SHEET_ID for every test.
 #
 # Identity is the SHEET ROW NUMBER paired with the row's Central date -- see
 # sync_events' docstring. Every event in this file is therefore built around a
@@ -20,7 +20,8 @@
 import logging
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 from sqlmodel import select
 
@@ -44,22 +45,23 @@ PAST = utcnow() - timedelta(days=7)
 
 
 class FakeWorksheet:
-    """Stands in for a gspread Worksheet -- fetch_sheet_events only ever
-    calls get_all_records() on it."""
+    """Stands in for a gspread Worksheet -- fetch_sheet_events only
+    reads its records and its spreadsheet's title."""
 
-    def __init__(self, records):
+    def __init__(self, records, title):
         self._records = records
+        self.spreadsheet = SimpleNamespace(title=title)
 
     def get_all_records(self):
         return self._records
 
 
-def _stub_worksheet(monkeypatch, records):
-    monkeypatch.setattr(event_tracker_services, "get_worksheet", lambda: FakeWorksheet(records))
+def _stub_worksheet(monkeypatch, records, title="Spring 2027 Event Tracker"):
+    monkeypatch.setattr(event_tracker_services, "get_worksheet", lambda: FakeWorksheet(records, title))
 
 
 def _stub_fetch(monkeypatch, rows):
-    monkeypatch.setattr(event_tracker_services, "fetch_sheet_events", lambda: rows)
+    monkeypatch.setattr(event_tracker_services, "fetch_sheet_events", lambda: (rows, set()))
 
 
 def fake_sheet_event(**overrides):
@@ -140,16 +142,28 @@ def test_multiple_null_sheet_rows_coexist(session):
 
 def test_fetch_unconfigured_returns_empty_and_touches_no_network():
     # conftest's autouse disable_event_tracker_sync fixture clears
-    # CREDENTIALS/SHEET_ID, so get_worksheet() returns None on its own --
+    # SHEET_ID, so get_worksheet() returns None on its own --
     # no monkeypatch needed (or wanted) for this case.
-    assert fetch_sheet_events() == []
+    assert fetch_sheet_events() == ([], set())
+
+@pytest.mark.parametrize("missing", [
+    "POINTS_OAUTH_CLIENT_ID", "POINTS_OAUTH_CLIENT_SECRET", "POINTS_OAUTH_REFRESH_TOKEN",
+])
+def test_a_sheet_id_with_an_incomplete_login_raises_instead_of_skipping(monkeypatch, missing):
+    # Skipping quietly would look like dev mode while the live calendar goes stale.
+    for var in ("SHEET_ID", "POINTS_OAUTH_CLIENT_ID", "POINTS_OAUTH_CLIENT_SECRET", "POINTS_OAUTH_REFRESH_TOKEN"):
+        monkeypatch.setenv(var, "test")
+    monkeypatch.setenv(missing, " ")
+
+    with pytest.raises(RuntimeError, match="login is incomplete"):
+        fetch_sheet_events()
 
 def test_fetch_skips_the_row_2_template_row(monkeypatch):
     template_row = sheet_row(name="SHOULD NEVER APPEAR - TEMPLATE ROW")
     real_row = sheet_row(name="GBM 1")
     _stub_worksheet(monkeypatch, [template_row, real_row])
 
-    events = fetch_sheet_events()
+    events, _ = fetch_sheet_events()
 
     assert [e["title"] for e in events] == ["GBM 1"]
 
@@ -164,7 +178,7 @@ def test_fetch_numbers_rows_from_the_real_spreadsheet_row(monkeypatch):
         sheet_row(name="GBM 2"),
     ])
 
-    events = fetch_sheet_events()
+    events, _ = fetch_sheet_events()
 
     assert [e["sheet_row"] for e in events] == [3, 4]
 
@@ -179,7 +193,7 @@ def test_fetch_keeps_row_numbers_aligned_when_a_row_is_dropped(monkeypatch):
         sheet_row(name="GBM 1"),          # row 5
     ])
 
-    events = fetch_sheet_events()
+    events, _ = fetch_sheet_events()
 
     assert [(e["title"], e["sheet_row"]) for e in events] == [("GBM 1", 5)]
 
@@ -189,7 +203,7 @@ def test_fetch_skips_a_bad_row_but_keeps_the_rest(monkeypatch):
     good_row = sheet_row(name="GBM 1")
     _stub_worksheet(monkeypatch, [template_row, bad_row, good_row])
 
-    events = fetch_sheet_events()
+    events, _ = fetch_sheet_events()
 
     assert [e["title"] for e in events] == ["GBM 1"]
 
@@ -200,7 +214,7 @@ def test_fetch_drops_excluded_and_blank_name_rows(monkeypatch):
     good_row = sheet_row(name="GBM 1")
     _stub_worksheet(monkeypatch, [template_row, excluded_row, blank_row, good_row])
 
-    events = fetch_sheet_events()
+    events, _ = fetch_sheet_events()
 
     assert [e["title"] for e in events] == ["GBM 1"]
 
@@ -401,6 +415,25 @@ def test_a_cleared_row_soft_deletes_its_future_event(session, monkeypatch):
     assert swept.deleted_at is not None
     assert only_event(session, sheet_row=3).deleted_at is None
 
+def test_a_date_typo_keeps_the_event_and_its_reminders(session, monkeypatch):
+    # Unreadable is not removed: the row's event must stay up as it was.
+    year = utcnow().year + 1
+    title = f"Spring {year} Event Tracker"
+    template, other = sheet_row(), sheet_row(name="Other", date="02/02")
+    _stub_worksheet(monkeypatch, [template, sheet_row(name="GBM 1", date="02/01"), other], title)
+    sync_events(session)
+    event = only_event(session, sheet_row=3)
+    session.add(EventReminder(user_id=make_user(session).id, event_id=event.id, remind_at=FUTURE))
+    session.commit()
+
+    _stub_worksheet(monkeypatch, [template, sheet_row(name="GBM 1", date="Feb 1"), other], title)
+    sync_events(session)
+
+    session.refresh(event)
+    assert event.deleted_at is None
+    assert local_date(event.start_time) == date(year, 2, 1)
+    assert len(session.exec(select(EventReminder)).all()) == 1
+
 def test_a_swept_event_is_hidden_from_the_public_calendar(session, client, monkeypatch):
     _stub_fetch(monkeypatch, [fake_sheet_event(sheet_row=9, title="Study Night")])
     sync_events(session)
@@ -451,8 +484,8 @@ def test_re_adding_a_cleared_row_undeletes_the_same_event(session, monkeypatch):
     assert restored.deleted_at is None
 
 def test_an_empty_pull_sweeps_nothing(session, monkeypatch):
-    # fetch_sheet_events() returns [] for BOTH an unconfigured instance and a
-    # failed fetch, so an empty pull must never be read as "the sheet is
+    # fetch_sheet_events() returns no events for BOTH an unconfigured instance
+    # and a sheet with no readable rows, so an empty pull must never be read as "the sheet is
     # empty, hide everything".
     _stub_fetch(monkeypatch, [fake_sheet_event()])
     sync_events(session)
@@ -473,6 +506,22 @@ def test_sync_never_sweeps_a_hand_added_event(session, monkeypatch):
     assert manual_event.title == "Hand-Added Social"
     assert manual_event.sheet_row is None
     assert manual_event.deleted_at is None
+
+def test_sync_never_touches_a_committee_meeting(session, monkeypatch):
+    meeting = make_event(
+        session, sheet_row=None, title="Social Meeting", event_type="social",
+        start_time=FUTURE, sign_out_code=None, is_committee_meeting=True,
+    )
+
+    _stub_fetch(monkeypatch, [fake_sheet_event()])
+    sync_events(session)
+
+    session.refresh(meeting)
+    assert meeting.deleted_at is None
+    assert meeting.title == "Social Meeting"
+    assert meeting.start_time == FUTURE
+    assert meeting.sign_out_code is None
+    assert meeting.is_committee_meeting is True
 
 
 # --- rule 3: past events are frozen ---
@@ -516,12 +565,73 @@ def test_a_reused_row_creates_a_new_event_beside_the_frozen_one(session, monkeyp
     assert len(session.exec(select(Event).where(Event.sheet_row == 40)).all()) == 2
 
 
+# --- column headers ---
+
+@pytest.mark.parametrize("header", ["COLLAB(S)?", "COLLAB(S)", " COLLAB(S) ? "])
+def test_both_semesters_collab_headers_are_read(monkeypatch, header):
+    row = sheet_row(owners="Social - Ana Reyes")
+    del row["COLLAB(S)"]
+    row[header] = "Outreach"
+    _stub_worksheet(monkeypatch, [row, row])
+
+    [event], _ = fetch_sheet_events()
+    assert event["host_roles"] == [Role.social_chair, Role.outreach_chair]
+
+@pytest.mark.parametrize("column", event_tracker_services.COLUMNS.values())
+def test_a_missing_column_stops_the_sync_and_changes_nothing(session, monkeypatch, column):
+    existing = synced_event(session)
+    row = sheet_row(name="Other")
+    del row[column]
+    _stub_worksheet(monkeypatch, [row, row])
+
+    with pytest.raises(ValueError, match="missing required column"):
+        sync_events(session)
+
+    session.refresh(existing)
+    assert existing.title == "GBM 1" and existing.deleted_at is None
+    assert only_event(session).id == existing.id
+
+
+# --- the year comes from the sheet's title, not today's date ---
+
+def test_next_years_sheet_synced_early_creates_upcoming_events(session, monkeypatch):
+    # The spring sheet connected in December: 01/20 is next January.
+    year = utcnow().year + 1
+    _stub_worksheet(monkeypatch, [sheet_row(), sheet_row(name="Spring GM", date="01/20")],
+                    title=f"Spring {year} Event Tracker")
+
+    assert sync_events(session) == (1, 0)
+    assert local_date(only_event(session).start_time) == date(year, 1, 20)
+
+def test_last_years_sheet_does_not_come_back_as_this_year(session, monkeypatch):
+    # The fall sheet still connected after New Year's: 12/01 stays last December.
+    year = utcnow().year - 1
+    past = make_event(session, sheet_row=3, title="Fall GM",
+                      start_time=event_tracker_services.to_utc(datetime(year, 12, 1, 18, 0)))
+    _stub_worksheet(monkeypatch, [sheet_row(), sheet_row(name="Fall GM", date="12/01")],
+                    title=f"Fall {year} Event Tracker")
+
+    assert sync_events(session) == (0, 0)
+    assert only_event(session).id == past.id
+
+def test_a_title_without_a_year_stops_the_sync_and_changes_nothing(session, monkeypatch):
+    existing = synced_event(session)
+    _stub_worksheet(monkeypatch, [sheet_row(), sheet_row(name="Other")], title="Event Tracker")
+
+    with pytest.raises(ValueError, match="exactly one year"):
+        sync_events(session)
+
+    session.refresh(existing)
+    assert existing.title == "GBM 1" and existing.deleted_at is None
+    assert only_event(session).id == existing.id
+
+
 # --- dev mode ---
 
 def test_dev_mode_sync_is_a_full_noop(session):
     # No monkeypatch here -- relies on the autouse fixture clearing
-    # CREDENTIALS/SHEET_ID, exercising the real dev-mode fetch_sheet_events()
-    # -> [] path end to end.
+    # SHEET_ID, exercising the real dev-mode fetch_sheet_events()
+    # -> no events path end to end.
     existing = make_event(session, title="Existing Event")
 
     created, updated = sync_events(session)

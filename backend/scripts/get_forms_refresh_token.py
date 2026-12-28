@@ -1,6 +1,6 @@
-"""One-time helper: mint the OAuth refresh token for the Forms points import.
+"""One-time helper: mint the OAuth refresh token for the event sync and Forms points import.
 
-The backend reads the points index Sheet and each committee's Google Form
+The backend reads the event tracker, the points index Sheet and each committee's Google Form
 as the shared chairs account, via OAuth, with read-only scopes only.
 
 Setup (once):
@@ -13,7 +13,7 @@ Setup (once):
   3. APIs & Services -> Credentials -> OAuth client ID (Desktop app).
      Copy the client id and secret.
   4. Run (from backend/):
-       .venv/bin/python get_forms_refresh_token.py <client_id> <client_secret>
+       .venv/bin/python -m scripts.get_forms_refresh_token <client_id> <client_secret>
   5. A browser opens — sign in with the SHARED CHAIRS account (the one that
      owns the forms), not your personal account, and approve.
   6. Paste the three printed lines into backend/.env and restart the backend.

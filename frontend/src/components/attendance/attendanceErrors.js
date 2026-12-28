@@ -17,15 +17,10 @@ export const ATTENDANCE_ERRORS = {
         : "Your sign-out is already recorded. Your points are recorded.";
     },
   },
-  noCheckIn: {
-    title: "No check-in on record",
-    body: () =>
-      "We don't have a sign-in for you at this event. Please see a chair at the door.",
-  },
   invalidCode: {
     title: "This code isn't valid",
     body: () =>
-      "It may have expired or been mistyped. Ask a chair for a fresh code.",
+      "Scan the QR code on the slide again, and make sure it's for today's event.",
   },
   notStarted: {
     title: "Check-in hasn't opened yet",
@@ -37,11 +32,11 @@ export const ATTENDANCE_ERRORS = {
   ended: {
     title: "This code has expired",
     body: () =>
-      "This event has already ended. Ask a chair if you still need credit.",
+      "Codes stop working at midnight on the day of the event, so check-in for this event is closed.",
   },
   network: {
     title: "Something went wrong",
     body: () =>
-      "We couldn't reach the server. Check your connection and retry — a chair can also add you manually.",
+      "Check your connection and retry. The code works until midnight, so you can also try again later tonight.",
   },
 };

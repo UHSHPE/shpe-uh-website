@@ -15,7 +15,7 @@ from tests.event_tests.conftest import link_host, make_committee
 
 def attendee(session, n, **overrides):
     """A distinct member. personal_email and psid are unique too, so all
-    three have to vary -- see CLAUDE.md's "What NOT to do"."""
+    three have to vary."""
     fields = dict(
         cougarnet_email=f"m{n}@cougarnet.uh.edu",
         personal_email=f"m{n}@gmail.com",
@@ -49,7 +49,8 @@ def test_stats_counts_turnout(chair_client, session, committee):
 
 
 def test_stats_counts_guests_points_and_national_members(chair_client, session, committee):
-    event = hosted_event(session, committee)
+    # Guests are only recorded at GMs.
+    event = hosted_event(session, committee, title="GM 1", event_type="eboard")
     host = attendee(session, 1, is_national_member=True)
     plain = attendee(session, 2, is_national_member=False)
     _, host_points = record_sign_in(session, host, event, brought_new_member=True, new_member_name="Ana")
@@ -87,6 +88,55 @@ def test_average_minutes_is_null_when_nobody_signed_out(chair_client, session, c
     record_sign_in(session, attendee(session, 1), event)
 
     assert chair_client.get(f"/events/{event.id}/stats").json()["average_minutes"] is None
+
+
+def test_sign_out_only_member_counts_as_attended_but_not_in_the_average(chair_client, session, committee):
+    event = hosted_event(session, committee)
+    stayed = attendee(session, 1)
+    attendance, _ = record_sign_in(session, stayed, event)
+    attendance.signed_in_at = utcnow() - timedelta(minutes=90)
+    session.add(attendance)
+    session.commit()
+    record_sign_out(session, stayed, event)
+    record_sign_out(session, attendee(session, 2), event)
+
+    resp = chair_client.get(f"/events/{event.id}/stats")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["signed_in"] == 2
+    assert body["signed_out"] == 2
+    assert body["average_minutes"] == 90
+
+
+def test_average_minutes_ignores_a_sign_out_scanned_before_the_sign_in(chair_client, session, committee):
+    # Subtracting these would give a negative visit.
+    event = hosted_event(session, committee)
+    member = attendee(session, 1)
+    attendance, _ = record_sign_out(session, member, event)
+    attendance.signed_out_at = utcnow() - timedelta(minutes=30)
+    session.add(attendance)
+    session.commit()
+    record_sign_in(session, member, event)
+
+    assert chair_client.get(f"/events/{event.id}/stats").json()["average_minutes"] is None
+
+
+def test_a_sign_out_only_visit_counts_as_the_members_first_event(chair_client, session, committee):
+    first, second, third = (hosted_event(session, committee) for _ in range(3))
+    member = attendee(session, 1)
+    record_sign_out(session, member, first)
+    record_sign_out(session, member, second)
+    record_sign_in(session, member, third)
+    # A late sign-in must not hide the earlier sign-out at the same event.
+    record_sign_in(session, member, first)
+
+    counts = [
+        chair_client.get(f"/events/{event.id}/stats").json()["first_time_attendees"]
+        for event in (first, second, third)
+    ]
+
+    assert counts == [1, 0, 0]
 
 
 def test_classifications_keep_their_empty_buckets(chair_client, session, committee):
@@ -191,7 +241,8 @@ def test_stats_for_an_event_with_no_attendance(chair_client, session, committee)
 def test_stats_exposes_no_attendee_identity(chair_client, session, committee):
     # The whole reason this endpoint can skip per-event scoping. If this
     # fails, the gate on the route has to be tightened to host_scoped_events.
-    event = hosted_event(session, committee)
+    # A GM, because guest names are only saved there.
+    event = hosted_event(session, committee, title="GM 1", event_type="eboard")
     member = attendee(session, 1, first_name="Renata", last_name="Quintero")
     record_sign_in(session, member, event, brought_new_member=True, new_member_name="Ana")
 

@@ -52,29 +52,32 @@ def _top_counts(counter: Counter, limit: int) -> tuple[list[StatCount], int]:
 def _first_time_attendee_count(session, event: Event, attendee_ids: list[int]) -> int:
     """How many of this event's attendees had never checked in anywhere before.
 
-    Compares each attendee's earliest sign-in across ALL events against this
-    event's id. Deliberately NOT filtered on Event.deleted_at: an event
+    Compares each attendee's earliest scan across ALL events against their
+    scan here. Either code counts, since a member may scan only the sign-out
+    one. Deliberately NOT filtered on Event.deleted_at: an event
     later cleared out of the tracker sheet was still someone's first event,
     and hiding it would promote their second event to "first" retroactively.
     """
     if not attendee_ids:
         return 0
 
+    # Postgres LEAST skips NULLs, so this is whichever scan exists, or the earlier of two.
+    first_scan = func.least(EventAttendance.signed_in_at, EventAttendance.signed_out_at)
     rows = session.exec(
-        select(EventAttendance.user_id, func.min(EventAttendance.signed_in_at))
+        select(EventAttendance.user_id, func.min(first_scan))
         .where(EventAttendance.user_id.in_(attendee_ids))
         .group_by(EventAttendance.user_id)
     ).all()
     earliest = dict(rows)
 
     first_timers = 0
-    for attendance in session.exec(
-        select(EventAttendance).where(
+    for user_id, scanned_at in session.exec(
+        select(EventAttendance.user_id, first_scan).where(
             EventAttendance.event_id == event.id,
             EventAttendance.user_id.in_(attendee_ids),
         )
     ).all():
-        if earliest.get(attendance.user_id) == attendance.signed_in_at:
+        if earliest.get(user_id) == scanned_at:
             first_timers += 1
     return first_timers
 
@@ -116,7 +119,9 @@ def build_event_stats(session, event: Event) -> EventStatsOut:
         total_points += attendance.points_awarded
         if attendance.signed_out_at is not None:
             signed_out += 1
-            durations.append((attendance.signed_out_at - attendance.signed_in_at).total_seconds() / 60)
+            # No duration for a sign-out with no sign-in, or one scanned before it.
+            if attendance.signed_in_at is not None and attendance.signed_out_at >= attendance.signed_in_at:
+                durations.append((attendance.signed_out_at - attendance.signed_in_at).total_seconds() / 60)
 
     top_majors, other_majors = _top_counts(majors, TOP_MAJORS)
     attendee_ids = [attendee.id for _, attendee in rows]
@@ -131,7 +136,7 @@ def build_event_stats(session, event: Event) -> EventStatsOut:
         guests_brought=guests_brought,
         total_points_awarded=total_points,
         # Averaged over completed visits only -- someone who never scanned
-        # out has no duration, and counting them as 0 would drag the average
+        # out (or in) has no duration, and counting them as 0 would drag the average
         # toward "nobody stayed" on exactly the events where sign-out was
         # never announced.
         average_minutes=round(sum(durations) / len(durations)) if durations else None,

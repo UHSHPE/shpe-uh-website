@@ -50,8 +50,8 @@ resume sync.
 
 **Event tracker sheet** — the Google Sheet where officers schedule events. The backend reads it
 once a day and reconciles it into the calendar, so officers never touch the website to add an
-event. **Each semester has its own sheet** — `SHEET_ID` must be switched to the spring sheet before
-January 1.
+event. **Each semester has its own sheet** — `SHEET_ID` selects it, and the year in the
+spreadsheet's title sets the year of its events.
 
 **Membership sheet** — a different Google Sheet, tracking who has paid dues. A checked
 "Payment Verified?" box there marks the member paid on the site, the same as a website

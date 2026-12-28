@@ -10,8 +10,6 @@ import {
   AttendanceErrorScreen,
   AttendanceSuccessScreen,
   ConfirmAttendanceScreen,
-  GuestCaptureScreen,
-  GuestQuestionScreen,
   SignInScreen,
 } from "../components/attendance/AttendanceScreens";
 import { useAuth } from "../context/AuthContext";
@@ -28,7 +26,6 @@ export default function Attend() {
   const [errorPhase, setErrorPhase] = useState(null);
   const [preview, setPreview] = useState(null);
   const [result, setResult] = useState(null);
-  const [guestName, setGuestName] = useState("");
   const [lastAttempt, setLastAttempt] = useState(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -46,8 +43,6 @@ export default function Attend() {
           showError("alreadyCheckedIn", "preview");
         else if (data.action === "sign_out" && data.signed_out_at)
           showError("alreadySignedOut", "preview");
-        else if (data.action === "sign_out" && token && !data.signed_in_at)
-          showError("noCheckIn", "preview");
         else setStatus(token ? "confirm" : "unauthenticated");
       })
       .catch((error) => {
@@ -70,10 +65,10 @@ export default function Attend() {
     setStatus("error");
   }
 
-  function submit(broughtNewMember, newMemberName) {
-    setLastAttempt({ broughtNewMember, newMemberName });
+  function submit(answers) {
+    setLastAttempt(answers);
     setStatus("submitting");
-    attendEvent(code, { broughtNewMember, newMemberName })
+    attendEvent(code, answers)
       .then((response) => {
         const data = response.data;
         setResult(data);
@@ -89,11 +84,16 @@ export default function Attend() {
       })
       .catch((error) => {
         const responseStatus = error.response?.status;
+        // Expired login: the client interceptor has already dropped the
+        // token, so send them to sign in — /signin returns them here.
+        if (responseStatus === 401) {
+          setStatus("unauthenticated");
+          return;
+        }
         let kind = "network";
         if (responseStatus === 404) kind = "invalidCode";
         else if (responseStatus === 410) kind = "ended";
         else if (responseStatus === 425) kind = "notStarted";
-        else if (responseStatus === 400) kind = "noCheckIn";
         showError(kind, "submit");
       });
   }
@@ -104,7 +104,7 @@ export default function Attend() {
       setErrorKind(null);
       setAttempt((value) => value + 1);
     } else if (lastAttempt) {
-      submit(lastAttempt.broughtNewMember, lastAttempt.newMemberName);
+      submit(lastAttempt);
     }
   }
 
@@ -114,7 +114,12 @@ export default function Attend() {
         <AttendanceSpinner caption="Checking your code…" />
       </AttendanceShell>
     );
-  if (status === "unauthenticated")
+  // The preview decided "confirm" from the token it saw at load, but an
+  // expired token is dropped moments later (AuthContext's getMe 401s while
+  // the public preview still succeeds). Without a token this step can
+  // only fail, so show sign-in instead of a blank "Signed in as".
+  const lostSession = !token && status === "confirm";
+  if (status === "unauthenticated" || lostSession)
     return (
       <SignInScreen
         preview={preview}
@@ -126,27 +131,7 @@ export default function Attend() {
       <ConfirmAttendanceScreen
         preview={preview}
         user={user}
-        onConfirm={() =>
-          preview.action === "sign_out"
-            ? submit(false, null)
-            : setStatus("guestQuestion")
-        }
-      />
-    );
-  if (status === "guestQuestion")
-    return (
-      <GuestQuestionScreen
-        onYes={() => setStatus("guestCapture")}
-        onNo={() => submit(false, null)}
-      />
-    );
-  if (status === "guestCapture")
-    return (
-      <GuestCaptureScreen
-        guestName={guestName}
-        onNameChange={setGuestName}
-        onContinue={() => submit(true, guestName.trim() || null)}
-        onSkip={() => submit(true, null)}
+        onConfirm={submit}
       />
     );
   if (status === "submitting")

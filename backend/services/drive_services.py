@@ -10,7 +10,7 @@ load_dotenv()
 #   GDRIVE_OAUTH_CLIENT_ID / GDRIVE_OAUTH_CLIENT_SECRET / GDRIVE_OAUTH_REFRESH_TOKEN
 #   GDRIVE_RESUME_FOLDER_ID
 #
-# All four are printed by backend/get_drive_refresh_token.py (one-time setup).
+# All four are printed by backend/scripts/get_drive_refresh_token.py (one-time setup).
 # The backend uploads as the folder owner's Google account, scoped to
 # drive.file: it can only see files/folders IT created — never the rest of
 # the account's Drive. That's also why GDRIVE_RESUME_FOLDER_ID must be the

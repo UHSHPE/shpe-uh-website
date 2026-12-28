@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import update
 from sqlmodel import select
 
 from models.gallery_photo import (
@@ -9,6 +10,7 @@ from models.gallery_photo import (
     GalleryPhotoStatus,
     Semester
 )
+from models.user.user import User
 from models.user.user_enums import Role
 from services.time_services import utcnow
 from tests.gallery_tests.helpers import make_gallery_photo
@@ -80,6 +82,26 @@ def test_approval_awards_points_only_once_and_rejection_does_not_revoke_them(cli
     ).all()
     assert user.points == starting_points + PHOTO_APPROVAL_POINTS
     assert len(awards) == 1
+
+
+def test_approval_keeps_points_added_since_the_submitter_was_loaded(client, session, user):
+    user.role = Role.comm_director
+    session.add(user)
+    session.commit()
+    photo = make_photo(session, user)
+    assert user.points == 0  # loaded, so the ORM now holds 0
+    session.exec(
+        update(User).where(User.id == user.id).values(points=10)
+        .execution_options(synchronize_session=False)
+    )
+
+    assert client.patch(
+        f"/gallery/admin/photos/{photo.id}/update",
+        json={"decision": "approved"},
+    ).status_code == 200
+
+    session.refresh(user)
+    assert user.points == 10 + PHOTO_APPROVAL_POINTS
 
 
 def test_soft_delete_preserves_previously_awarded_points(client, session, user):

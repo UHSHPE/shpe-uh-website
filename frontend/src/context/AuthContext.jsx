@@ -7,6 +7,8 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem("token"));
   const [user, setUser] = useState(null);
+  // True when /me failed, so PrivateRoute can offer a retry instead of loading forever.
+  const [userLoadFailed, setUserLoadFailed] = useState(false);
 
   // Any 401 from an authenticated call means the token expired — drop the
   // session so PrivateRoute redirects to /signin instead of leaving the user
@@ -24,11 +26,9 @@ export function AuthProvider({ children }) {
     let active = true;
     getMe(token)
       .then((res) => { if (active) setUser(res.data); })
-      .catch(() => {
-        if (!active) return;
-        localStorage.removeItem("token");
-        setToken(null);
-      });
+      // Keep the session on a network or server error. A rejected token (401)
+      // is already cleared by the interceptor in api/client.js.
+      .catch(() => { if (active) setUserLoadFailed(true); });
 
     /** Refresh dues status after returning from another tab or window. */
     function refreshOnReturn() {
@@ -49,8 +49,8 @@ export function AuthProvider({ children }) {
 
   function login(newToken) {
     localStorage.setItem("token", newToken);
-    setToken(newToken);
-    getMe(newToken).then((res) => setUser(res.data));
+    setUserLoadFailed(false);
+    setToken(newToken); // the effect above then loads the user
   }
 
   function logout() {
@@ -63,13 +63,14 @@ export function AuthProvider({ children }) {
   // after paying dues — the banner disappears without a page reload).
   function refreshUser() {
     if (!token) return;
+    setUserLoadFailed(false);
     getMe(token)
       .then((res) => setUser(res.data))
-      .catch(() => {});
+      .catch(() => setUserLoadFailed(true));
   }
 
   return (
-    <AuthContext.Provider value={{ token, user, login, logout, refreshUser }}>
+    <AuthContext.Provider value={{ token, user, userLoadFailed, login, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

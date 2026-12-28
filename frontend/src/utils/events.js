@@ -62,7 +62,7 @@ export function eventColor(type) {
 }
 
 // Stored datetimes are naive UTC — append 'Z' so the browser reads them as
-// UTC (see CLAUDE.md "SQLite / datetime note").
+// UTC.
 export function parseUTC(str) {
   return str ? new Date(str + "Z") : null;
 }

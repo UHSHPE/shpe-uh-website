@@ -8,7 +8,7 @@ from sqlmodel import select
 
 from main import app
 from models.shop.order import Order, OrderItem, OrderStatus
-from reset_dues import reset_dues
+from scripts.reset_dues import reset_dues
 from services import shop_services
 from services.dependencies import get_optional_user
 from tests.shop_tests.conftest import make_product, order_payload

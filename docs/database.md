@@ -56,7 +56,7 @@ quickest way out of a wedged local database:
 docker compose down -v          # -v is essential — drops the database volume
 docker compose up -d --wait
 docker compose exec db createdb -U shpe shpe_test
-cd backend && alembic upgrade head && python seed.py
+cd backend && alembic upgrade head && python -m scripts.seed
 ```
 
 Never run this against production — it destroys all data.
@@ -101,7 +101,7 @@ a reviewed photo cannot award twice or revoke points.
 
 ## Seeded accounts
 
-`python seed.py` creates two test members (one with dues already paid, one without), all 14 committees and their chairs/co-chairs (22 chair accounts), a comms director, the chapter president, the rest of the E-Board (both VPs plus the five officers, named to match the About page), the reporting structure (the chapter org chart, 20 links), the shop settings row, and five sample shop products (including the $20 "T-Shirt Dues").
+`python -m scripts.seed` creates two test members (one with dues already paid, one without), all 14 committees and their chairs/co-chairs (22 chair accounts), a comms director, the chapter president, the rest of the E-Board (both VPs plus the five officers, named to match the About page), the reporting structure (the chapter org chart, 20 links), the shop settings row, and five sample shop products (including the $20 "T-Shirt Dues").
 
 All seeded accounts use the password `password123` — which is the whole reason for the guards described above.
 
@@ -121,7 +121,7 @@ The seeded marketing chair (`valeria.zabala@cougarnet.uh.edu`) is the third shop
 The full chair roster lives in `backend/chapter_data.py` (`COMMITTEE_ROSTER`), alongside the E-Board committee rows, the org chart, and the dues product. That file holds the **real chapter structure** and is shared by `seed.py` and `bootstrap.py` — edit committees there, not in either script.
 
 
-Re-running `python seed.py` is safe — every seeder skips what already exists, so it only fills in
+Re-running `python -m scripts.seed` is safe — every seeder skips what already exists, so it only fills in
 what's missing. The flip side: editing seed data in the file has **no effect on rows that already
 exist**. Clear those rows first.
 

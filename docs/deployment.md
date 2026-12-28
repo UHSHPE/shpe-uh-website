@@ -24,14 +24,14 @@ Run exactly **one worker**. Rate-limit counters live in slowapi's process memory
 
 `seed.py` refuses to run against a production database — every account it creates shares `password123`. But it's also the only thing that creates committees, so a fresh production database is empty and unusable: nobody can reach `/admin/*` to assign a role, `sync_events` can't link events to committees (so QR check-in silently does nothing), and the post-verification dues redirect can't find its product.
 
-`backend/bootstrap.py` fills that gap. It creates **structure only** — the 14 committees, the 10 E-Board committee rows, the 20 org-chart links, the shop settings row, and the "T-Shirt Dues" product. It creates **no accounts**: it never imports `create_user` and contains no password, so it cannot make one however it's run. Every step is guarded, so it's safe to re-run.
+`backend/scripts/bootstrap.py` fills that gap. It creates **structure only** — the 14 committees, the 10 E-Board committee rows, the 20 org-chart links, the shop settings row, and the "T-Shirt Dues" product. It creates **no accounts**: it never imports `create_user` and contains no password, so it cannot make one however it's run. Every step is guarded, so it's safe to re-run.
 
 ```bash
 railway ssh
 ```
 
 ```bash
-python bootstrap.py
+python -m scripts.bootstrap
 ```
 
 Prefer `railway ssh` over `railway run` — it executes inside the container, where `/data` exists and the environment matches the app. Run it **before the first 6 AM event-sheet sync**; without committees, no `EventHost` rows are written and chairs see none of their events until the next morning's sync.
@@ -39,7 +39,7 @@ Prefer `railway ssh` over `railway run` — it executes inside the container, wh
 Once the president, VP External, and VP Internal have signed up on the live site **and clicked their verification links**, install them:
 
 ```bash
-python bootstrap.py --president first.last@cougarnet.uh.edu --vpe first.last@cougarnet.uh.edu --vpi first.last@cougarnet.uh.edu
+python -m scripts.bootstrap --president first.last@cougarnet.uh.edu --vpe first.last@cougarnet.uh.edu --vpi first.last@cougarnet.uh.edu
 ```
 
 Each flag is handled independently — one failing doesn't block the others, so re-run just that flag later. Each seat is **one-shot**: once someone holds it, the script refuses with no override, and every later change has to go through `/members`, where only the president can move a top-tier seat. Promotions email the sitting top-tier holders, so a role change can't happen unnoticed.
@@ -54,7 +54,7 @@ From there the president assigns every other role from `/members`, and adds real
 4. Set `ALLOWED_HOSTS` to the **API's** own hostname, not the frontend's, then check `curl -s https://<api>/health` returns `{"status":"ok"}` and not `Invalid host header`. Read the body — a wrong value 400s every route while still returning correct CORS headers, so a status-only check looks healthy.
 5. Load the deployed site and open the browser console on `/calendar` and `/shop`. These are the first pages to call the API, and a wrong `VITE_API_URL` (missing `https://`) or a blocked mixed-content redirect shows up **only** there — `curl` and the health checks both pass regardless.
 6. Point DNS at Vercel (frontend) and Railway (backend), and wait for both certificates to issue.
-7. Confirm `alembic upgrade head` ran (`alembic current` should report a revision), then run `python bootstrap.py` to create the chapter structure (see above), and install the three top-tier seats once those accounts exist and are verified.
+7. Confirm `alembic upgrade head` ran (`alembic current` should report a revision), then run `python -m scripts.bootstrap` to create the chapter structure (see above), and install the three top-tier seats once those accounts exist and are verified.
 8. Register your domain for Apple Pay in the Square dashboard (see the Square section above).
 9. Send a real verification email to a `@cougarnet.uh.edu` address and confirm it lands in the inbox, not junk. University mail filters are strict, and every signup depends on that message arriving.
 10. Upload a resume, product image, and gallery photo; approve the gallery submission; place a test order; then redeploy and confirm every file and record survived.
@@ -65,11 +65,11 @@ From there the president assigns every other role from `/members`, and adds real
 
 `has_paid_dues` is a plain flag on the member with no record of which year it was earned in, so
 something has to retire last year's payments when the membership year rolls over. That is
-`backend/reset_dues.py` — one statement, safe to run twice, and it must run **on or just after
+`backend/scripts/reset_dues.py` — one statement, safe to run twice, and it must run **on or just after
 May 30** or last year's members keep their benefits into the new year.
 
 ```
-30 5 * * *  [ "$(date +\%m-\%d)" = "05-30" ] && cd /app/backend && python reset_dues.py
+30 5 * * *  [ "$(date +\%m-\%d)" = "05-30" ] && cd /app/backend && python -m scripts.reset_dues
 ```
 
 Unlike `seed.py` it has no local-database guard — it is meant to run against production. Check the

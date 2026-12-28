@@ -9,7 +9,7 @@ from models.user.user_enums import Role
 from services.attendance_services import record_sign_in, record_sign_out
 from services.time_services import utcnow
 from tests.conftest import make_event, make_user
-from tests.event_tests.conftest import link_host, make_committee
+from tests.event_tests.conftest import link_host, make_committee, make_meeting
 
 
 def test_my_events_returns_only_hosted_events_with_codes(chair_client, session, committee):
@@ -176,7 +176,8 @@ def test_regular_member_cannot_reach_mine_or_all(client):
 
 
 def test_attendance_roster_for_a_hosted_event(chair_client, session, committee):
-    event = make_event(session)
+    # A GM, since the new-member question is GM-only.
+    event = make_event(session, title="1ST GM LYB", event_type="eboard")
     link_host(session, event, committee)
     attendee = make_user(
         session,
@@ -193,6 +194,46 @@ def test_attendance_roster_for_a_hosted_event(chair_client, session, committee):
     assert row["user_id"] == attendee.id
     assert row["brought_new_member"] is True
     assert row["new_member_name"] == "Jane Doe"
+    assert row["wore_shirt"] is False   # GM sign-in that omits the answer
+
+
+def test_attendance_roster_shows_wore_shirt_for_a_hosted_gm(chair_client, session, committee):
+    event = make_event(session, title="1ST GM LYB", event_type="eboard")
+    link_host(session, event, committee)
+    attendee = make_user(
+        session,
+        cougarnet_email="attendee@cougarnet.uh.edu",
+        personal_email="attendee@gmail.com",
+        psid="4444444",
+    )
+    record_sign_in(session, attendee, event, wore_shirt=True)
+
+    resp = chair_client.get(f"/events/{event.id}/attendance")
+
+    assert resp.status_code == 200
+    [row] = resp.json()
+    assert row["user_id"] == attendee.id
+    assert row["wore_shirt"] is True
+
+
+def test_attendance_roster_includes_a_sign_out_only_attendee(chair_client, session, committee):
+    event = make_event(session)
+    link_host(session, event, committee)
+    attendee = make_user(
+        session,
+        cougarnet_email="attendee@cougarnet.uh.edu",
+        personal_email="attendee@gmail.com",
+        psid="4444444",
+    )
+    record_sign_out(session, attendee, event)
+
+    resp = chair_client.get(f"/events/{event.id}/attendance")
+
+    assert resp.status_code == 200
+    [row] = resp.json()
+    assert row["user_id"] == attendee.id
+    assert row["signed_in_at"] is None
+    assert row["signed_out_at"] is not None
 
 
 def test_attendance_roster_403s_for_another_committees_event(chair_client, session):
@@ -259,3 +300,130 @@ def test_scan_count_403s_for_another_committees_event(chair_client, session):
 def test_scan_count_404s_for_unknown_event(chair_client):
     resp = chair_client.get("/events/999999/scan-count")
     assert resp.status_code == 404
+
+
+# --- committee meetings ---
+
+def test_my_events_returns_a_meeting_without_a_sign_out_code(chair_client, session, committee):
+    meeting = make_meeting(session, committee)
+
+    resp = chair_client.get("/events/mine")
+
+    assert resp.status_code == 200
+    [row] = resp.json()
+    assert row["id"] == meeting.id
+    assert row["sign_in_code"]
+    assert row["sign_out_code"] is None
+    assert row["points_value"] == 2
+    session.refresh(meeting)
+    assert meeting.sign_out_code is None   # the read path must not mint one
+
+
+def test_scan_count_for_a_meeting_has_no_sign_outs(chair_client, session, committee):
+    meeting = make_meeting(session, committee)
+    attendee = make_user(
+        session,
+        cougarnet_email="attendee@cougarnet.uh.edu",
+        personal_email="attendee@gmail.com",
+        psid="4444444",
+    )
+    record_sign_in(session, attendee, meeting)
+
+    resp = chair_client.get(f"/events/{meeting.id}/scan-count")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"signed_in": 1, "signed_out": 0}
+
+
+def test_attendance_roster_for_own_meeting(chair_client, session, committee):
+    meeting = make_meeting(session, committee)
+    attendee = make_user(
+        session,
+        cougarnet_email="attendee@cougarnet.uh.edu",
+        personal_email="attendee@gmail.com",
+        psid="4444444",
+    )
+    record_sign_in(session, attendee, meeting)
+
+    resp = chair_client.get(f"/events/{meeting.id}/attendance")
+
+    assert resp.status_code == 200
+    [row] = resp.json()
+    assert row["user_id"] == attendee.id
+    assert row["points_awarded"] == 2
+    assert row["signed_out_at"] is None
+
+
+def test_attendance_roster_403s_for_another_committees_meeting(chair_client, session):
+    other = make_committee(session, name="Outreach", chair_role=Role.outreach_chair)
+    meeting = make_meeting(session, other)
+
+    resp = chair_client.get(f"/events/{meeting.id}/attendance")
+
+    assert resp.status_code == 403
+
+
+def test_a_meeting_is_not_on_the_public_calendar_or_dashboard(client, session, committee):
+    mixer = make_event(session, title="Mixer", start_in=timedelta(days=2))
+    make_meeting(session, committee, start_in=timedelta(days=2))
+
+    assert [e["id"] for e in client.get("/events").json()] == [mixer.id]
+    assert [e["id"] for e in client.get("/events/upcoming").json()] == [mixer.id]
+
+
+def test_setting_a_reminder_on_a_meeting_looks_like_an_unknown_event(client, session, committee):
+    meeting = make_meeting(session, committee)
+
+    resp = client.post(f"/events/{meeting.id}/remind")
+    unknown = client.post("/events/999999/remind")
+
+    assert resp.status_code == unknown.status_code == 404
+    assert resp.json() == unknown.json()
+
+
+def test_all_events_shows_a_chair_only_their_own_meetings(chair_client, session, committee):
+    other = make_committee(session, name="Outreach", chair_role=Role.outreach_chair)
+    mine = make_meeting(session, committee)
+    make_meeting(session, other)
+    mixer = make_event(session, title="Mixer")
+    link_host(session, mixer, committee)
+    not_mine = make_event(session, title="Beach Cleanup")
+    link_host(session, not_mine, other)
+
+    rows = {e["id"]: e for e in chair_client.get("/events/all").json()}
+
+    assert set(rows) == {mine.id, mixer.id, not_mine.id}
+    assert rows[mine.id]["sign_in_code"]
+    assert (rows[mine.id]["is_committee_meeting"], rows[mine.id]["can_manage"]) == (True, True)
+    # Hosting an ordinary event isn't enough: the sheet owns those.
+    assert (rows[mixer.id]["is_committee_meeting"], rows[mixer.id]["can_manage"]) == (False, False)
+
+
+def test_all_events_shows_an_officer_meetings_they_cannot_manage(officer_client, session, committee):
+    meeting = make_meeting(session, committee)
+
+    [row] = officer_client.get("/events/all").json()
+
+    assert row["id"] == meeting.id
+    assert row["sign_in_code"]
+    assert (row["is_committee_meeting"], row["can_manage"]) == (True, False)
+
+
+def test_a_president_sees_meetings_but_cannot_manage_them(president_client, session, committee):
+    make_meeting(session, committee)
+
+    for path in ("/events/mine", "/events/all"):
+        [row] = president_client.get(path).json()
+        assert (row["is_committee_meeting"], row["can_manage"]) == (True, False)
+
+
+def test_my_events_marks_a_meeting_unmanageable_once_scanned(chair_client, session, committee, user):
+    meeting = make_meeting(session, committee, start_in=timedelta(minutes=30))
+    [row] = chair_client.get("/events/mine").json()
+    assert row["can_manage"] is True
+
+    record_sign_in(session, user, meeting)
+
+    for path in ("/events/mine", "/events/all"):
+        [row] = chair_client.get(path).json()
+        assert row["can_manage"] is False

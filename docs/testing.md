@@ -19,7 +19,7 @@ Run a single area or a single test while you work:
 ```bash
 python -m pytest tests/shop_tests/           # one area
 python -m pytest tests/gallery_tests/        # gallery batches, weekly limits, review, points, and deletion
-python -m pytest tests/shop_tests/test_orders.py::test_declined_card -v
+python -m pytest tests/shop_tests/test_square_payments.py::test_declined_card_returns_402_and_no_order -v
 ```
 
 > You do **not** need to run migrations against `shpe_test`. The suite builds its schema directly
@@ -46,15 +46,19 @@ invalid-input tests, then make them pass.
 
 ## CI
 
-Every push and pull request to `main` and `dev` runs two jobs in
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
+Every pull request into `main` or `dev` runs two jobs in
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml), again on each new commit pushed to it.
+Commits pushed straight to a branch, without a pull request, are not tested.
 
 | Job | Runs |
 |---|---|
-| `backend` | `pytest tests/` against a Postgres 17 service container |
+| `backend` | `alembic upgrade head` and `alembic check` on an empty database, then `pytest tests/`, all against a Postgres 17 service container |
 | `frontend` | `npm run lint`, then `npm run build` |
 
-Both must pass before a pull request can merge. You can reproduce them locally:
+`alembic check` fails if a model changed without a matching migration. It does not catch new enum
+values; see [database.md](database.md).
+
+Both jobs must pass before you merge. You can reproduce them locally:
 
 ```bash
 cd backend && .venv/bin/python -m pytest tests/

@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from routes.auth_routes import LOCKOUT_THRESHOLD
+from routes.auth_routes import LOCKOUT_MINUTES, LOCKOUT_THRESHOLD
 from security.hashing import get_password_hash
 from services.rate_limit import limiter
 from services.time_services import utcnow
@@ -48,6 +48,8 @@ def test_lock_engages_after_threshold_failures(unauth_client, session, login_use
     # Even the CORRECT password bounces while locked.
     res = login(unauth_client, login_user.cougarnet_email, PASSWORD)
     assert res.status_code == 429
+    # The sign-in page shows this text as is.
+    assert f"{LOCKOUT_MINUTES} minutes" in res.json()["detail"]
 
 
 def test_failed_count_persists_across_requests(unauth_client, session, login_user):

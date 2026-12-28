@@ -75,19 +75,22 @@ shpe-uh-website/
 └── backend/
     ├── main.py             # FastAPI app: routers, health checks, request body size ceiling + background loops (reminder emails, daily event-sheet sync)
     ├── config.py           # DATA_DIR — where uploaded files are written; also whether this is the live deployment
-    ├── get_drive_refresh_token.py  # One-time helper for Google Drive resume-sync setup
     ├── database.py         # Postgres engine (DATABASE_URL), session factory, seed.py's local-database guard
     ├── alembic.ini         # Alembic config (the database URL comes from alembic/env.py, not this file)
     ├── alembic/            # Migration environment and versions/ — see Database Migrations
     ├── chapter_data.py     # Real chapter structure (committees, org chart, dues product) — shared by both seeders
-    ├── seed.py             # Dev seed data: test members, chair/E-Board accounts (refuses any non-local database)
-    ├── bootstrap.py        # Production installer: structure only, plus the three top-tier seats
     ├── Dockerfile          # Container image used for deployment
     ├── requirements.txt    # Runtime dependencies
     ├── requirements-dev.txt # Test tooling (includes requirements.txt)
     ├── routes/             # APIRouters: admin, auth, committees, events, gallery, notifications, password reset, resume, shop
     ├── uploads/            # Uploaded resumes, product images, and gallery photos (gitignored, created on first upload)
     ├── models/             # SQLModel table definitions (user/, shop/, committee, event, notification, ...)
+    ├── scripts/            # Run by hand from backend/ with `python -m scripts.<name>`
+    │   ├── seed.py         # Dev seed data: test members, chair/E-Board accounts (refuses any non-local database)
+    │   ├── bootstrap.py    # Production installer: structure only, plus the three top-tier seats
+    │   ├── reset_dues.py   # Clears every member's dues flag each May 30
+    │   ├── get_drive_refresh_token.py  # One-time helper for Google Drive resume-sync setup
+    │   └── get_forms_refresh_token.py  # One-time helper for the event-sheet and Forms Google login
     ├── security/           # JWT creation and password hashing
     ├── services/           # DB session deps, user/committee/reminder/email/Drive-sync/password-reset/shop/Square-payment/event-sheet-sync/reporting-structure/QR-attendance/event-statistics/event-visibility services, rate limiter, request body size limit, forwarded-proto (https) scheme fix, HIBP breached-password check
     ├── validators/         # Input validation (email normalization)
